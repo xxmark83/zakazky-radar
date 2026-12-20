@@ -1,3 +1,4 @@
+import { cutoff } from "../deadlines";
 import type { Tender } from "../types";
 import { hlidacGet } from "../hlidac-api";
 
@@ -44,7 +45,8 @@ export async function fetchHlidac(opts: {
     const id = String(first(r.id, r.Id) ?? "");
     if (!id || seen.has(`hs-${id}`)) continue;
     const s = r.souhrn ?? {};
-    const deadline = day(first(s.lhutaDoruceni, s.lhutaPrihlaseni));
+    const exact = cutoff(first(s.lhutaDoruceni, s.lhutaPrihlaseni));
+    const deadline = exact?.date ?? day(first(s.lhutaDoruceni, s.lhutaPrihlaseni));
     if (opts.kind === "open" && deadline && deadline < today) continue;
     const value = Number(first(s.predpokladanaHodnotaBezDPH, r.predpokladanaHodnotaBezDPHVCZK, s.konecnaHodnotaBezDPH));
     seen.set(`hs-${id}`, {
@@ -54,7 +56,7 @@ export async function fetchHlidac(opts: {
       title: first(r.nazevVerejneZakazky) ?? "(bez názvu)",
       buyer: first(s.nazevZadavatele) ?? "",
       published: day(s.datumUverejneni),
-      deadline,
+      deadline, deadlines: exact ? [exact] : [],
       value: Number.isFinite(value) && value > 0 ? value : null,
       currency: value ? (s.mena ?? "CZK") : null,
       cpv: (s.cpvKody ?? []).filter((c: unknown) => typeof c === "string"),

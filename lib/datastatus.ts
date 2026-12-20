@@ -65,6 +65,8 @@ export function datasets(): Dataset[] {
         p.profiles > p.ok
           ? p.never !== null
             ? [
+                p.missingHosts?.length ? "Nejvíc chybějících profilů · " + p.missingHosts.slice(0,5).map(([h,n]) => h + " (" + n + ")").join(", ") : "",
+                p.retryCount ? "Opakované pokusy · " + p.retryCount : "",
                 p.never ? `${fmt(p.never)} profilů se zatím nepodařilo stáhnout ani jednou (často chybná adresa v registru) – jejich zakázky z profilu nevidíme` : "",
                 (p.stale ?? p.profiles - p.ok - p.never) > 0
                   ? `${fmt(p.stale ?? p.profiles - p.ok - p.never)} se naposled stáhlo před víc než 14 dny, zkouší se znovu každou noc`

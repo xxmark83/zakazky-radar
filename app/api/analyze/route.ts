@@ -1,7 +1,7 @@
 import { pickModel } from "@/lib/ai";
 import { analyzeTender, draftOffer } from "@/lib/analyze";
 import { getReferences } from "@/lib/company";
-import { addSpend, setKept } from "@/lib/store";
+import { setKept } from "@/lib/store";
 import type { Analysis, Tender } from "@/lib/types";
 import { aiBudgetLeft, BUDGET_ERROR } from "@/lib/budget";
 
@@ -36,7 +36,6 @@ export async function POST(req: Request) {
               .map((d) => ({ name: String(d.name).slice(0, 200), type: "nahráno", text: String(d.text).slice(0, 200_000) })),
           );
     await Promise.all([
-      addSpend(r.cost),
       setKept(body.kind === "draft" ? "drafts" : "analysis", body.tender.id, r.data),
     ]).catch(() => {});
     return Response.json({ data: r.data, cost: r.cost });

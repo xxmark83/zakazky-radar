@@ -1,3 +1,4 @@
+import { current } from "./deadlines";
 import { Redis } from "@upstash/redis";
 import type { Score, ScoredTender, Status, WatchedProfile } from "./types";
 import { userKey } from "./users";
@@ -68,9 +69,6 @@ export async function saveCanon(map: Record<string, string>) {
 }
 
 const month = () => new Date().toISOString().slice(0, 7);
-export async function addSpend(usd: number) {
-  if (redis && usd > 0) await redis.incrbyfloat(await K.spend(month()), usd);
-}
 export async function getSpend(): Promise<number | null> {
   return redis ? Number((await redis.get<number>(await K.spend(month()))) ?? 0) : null;
 }
@@ -98,7 +96,7 @@ export async function setStatus(tender: ScoredTender, status: Status) {
 export async function getMarkedTenders(): Promise<ScoredTender[]> {
   if (!redis) return [];
   const all = await redis.hgetall<Record<string, ScoredTender>>(await K.tenders());
-  return Object.values(all ?? {});
+  return Object.values(all ?? {}).map(t => current(t));
 }
 
 export async function saveProfiles(profiles: WatchedProfile[]) {

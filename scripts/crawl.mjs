@@ -106,11 +106,15 @@ function parse(xml, profile) {
       continue;
     }
     // lhůta pro nabídky (u užších řízení žádosti o účast)
-    const deadlines = tags(z, "lhuta")
+    const exact = tags(z, "lhuta")
       .filter((l) => /nabídk|žádost/.test(tag(l, "druh_lhuty")))
-      .map((l) => tag(l, "datum_konce_lhuty").slice(0, 10))
-      .filter(Boolean)
-      .sort();
+      .map((l) => {
+        const stamp = tag(l, "datum_konce_lhuty");
+        const time = stamp.split("T")[1] || tag(l, "cas_konce_lhuty") || undefined;
+        return { date: stamp.slice(0,10), time: time?.replace(/\.\d+/, "") };
+      })
+      .filter(d => /^\d{4}-\d\d-\d\d$/.test(d.date));
+    const deadlines = exact.map(d => d.date).sort();
     const deadline = deadlines.find((d) => d >= today) ?? deadlines.at(-1) ?? null;
     if (deadline && deadline < today) {
       out.push({ id, closed: true });
@@ -123,6 +127,7 @@ function parse(xml, profile) {
       buyer,
       published,
       deadline,
+      ...(exact.some(d => d.time) || exact.length > 1 ? { deadlines: exact } : {}),
       regime: tag(z, "rezim_vz"),
       cpv: tag(z, "hlavni_cpv"),
       description: tag(z, "predmet_vz").slice(0, 600),
@@ -189,6 +194,15 @@ const running = new Map(); // host -> běžících dotazů
 const nextAt = new Map(); // host -> nejdřív kdy smí další dotaz
 const dead = new Set(); // hosty, které tento běh vůbec neodpovídají
 const queue = [...profiles];
+const retries = new Map();
+const retryAfter = new Map();
+const retryLater = (p, delay) => {
+  if (retries.has(p)) return false;
+  retries.set(p, true);
+  retryAfter.set(p, Date.now() + delay);
+  queue.push(p);
+  return true;
+};
 let total = 0;
 let skipped = 0;
 const nFailed = () => Object.values(failed).reduce((a, b) => a + b, 0);
@@ -214,7 +228,7 @@ await new Promise((resolve) => {
         continue;
       }
       const lim = SLOW[h] ?? { parallel: PER_HOST, gap: 0 };
-      const at = nextAt.get(h) ?? 0;
+      const at = Math.max(nextAt.get(h) ?? 0, retryAfter.get(p) ?? 0);
       if ((running.get(h) ?? 0) >= lim.parallel) continue;
       if (at > Date.now()) {
         wait = Math.min(wait, at - Date.now());
@@ -237,11 +251,15 @@ await new Promise((resolve) => {
           if (e instanceof RateLimited) {
             // server nás brzdí: počkat minutu a profil zkusit znovu
             nextAt.set(h, Date.now() + 60_000);
-            queue.push(p);
+            if (!retryLater(p, 60_000)) failed[h] = (failed[h] ?? 0) + 1;
             return;
           }
           if (e instanceof Inactive) {
             inactive[p] = today;
+            return;
+          }
+          if (!(e instanceof Blocked) && !lim.careful && (!(e instanceof Answered) || /^5/.test(e.message)) && retryLater(p, 45_000)) {
+            if (!(e instanceof Answered) && !okHost[h] && (down[h] = (down[h] ?? 0) + 1) >= 15) dead.add(h);
             return;
           }
           failed[h] = (failed[h] ?? 0) + 1;
@@ -281,12 +299,14 @@ try {
   let n = 0;
   for (const z of (await res.json()).polozky ?? []) {
     if (z.stav !== "NEUKONCENA") continue;
+    const end = z.lhutaProPodaniNabidek ?? z.lhutaProDoruceniZadostiOUcast;
     found.set(`ta-${z.id}`, {
       id: `ta-${z.id}`,
       title: z.nazev,
       buyer: z.uredniNazevZadavatele,
       published: today,
-      deadline: day(z.lhutaProPodaniNabidek ?? z.lhutaProDoruceniZadostiOUcast),
+      deadline: day(end),
+      ...(end ? { deadlines: [{ date: day(end), time: new Date(end).toLocaleTimeString("sv-SE", { timeZone: "Europe/Prague" }) }] } : {}),
       regime: "",
       cpv: "",
       description: "",
@@ -313,12 +333,25 @@ const age = (p) => (now - new Date(state[p])) / 86400_000;
 const fresh = profiles.filter((p) => state[p] && age(p) <= 14).length;
 const never = profiles.filter((p) => !state[p]).length;
 
+const missing = profiles.filter(p => !state[p] || age(p) > 14);
+const byHost = {};
+for (const p of missing) {
+  const name = new URL(p).hostname.replace(/^www\./, "");
+  byHost[name] = (byHost[name] || 0) + 1;
+}
+const finishedAt = new Date().toISOString();
 writeFileSync(STATE, JSON.stringify(state));
 writeFileSync(INACTIVE, JSON.stringify(inactive));
 writeFileSync(
   OUT,
   JSON.stringify({
-    updated: now.toISOString(),
+    updated: finishedAt,
+    startedAt: now.toISOString(),
+    finishedAt,
+    batchId: "profiles-" + finishedAt,
+    retryCount: retries.size,
+    skipped,
+    missingHosts: Object.entries(byHost).sort((a,b) => b[1] - a[1]).slice(0,10),
     mode: FULL ? "full" : "incremental",
     profiles: profiles.length,
     ok: fresh,

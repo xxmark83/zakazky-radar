@@ -8,6 +8,7 @@ export type Tender = {
   buyer: string;
   published: string | null;
   deadline: string | null;
+  deadlines?: import("./deadlines").Cutoff[];
   value: number | null;
   currency: string | null;
   cpv: string[];

@@ -1,4 +1,6 @@
 import { groupAlerts, type AlertGroup } from "@/lib/alerts";
+import { oncePerAccount, snapshot, type Snapshot } from "@/lib/batches";
+import { current, future, cutoffText } from "@/lib/deadlines";
 import { sendAlert, sendWeekly } from "@/lib/email";
 import { assessTender } from "@/lib/assess";
 import { getCompany, getReferences } from "@/lib/company";
@@ -8,7 +10,7 @@ import { sendPush } from "@/lib/push";
 import { buyerTenders, competitorWins } from "@/lib/watch";
 import { PRESETS, upgradeProfile } from "@/lib/presets";
 import { runSearch } from "@/lib/search";
-import { addSpend, filterUnseen, keepAlerted, getBuyers, getCompetitors, getKept, getSpend, getMarkedTenders, getProfiles, getState, markSeen, redis, setKept, setStatus } from "@/lib/store";
+import { filterUnseen, keepAlerted, getBuyers, getCompetitors, getKept, getSpend, getMarkedTenders, getProfiles, getState, markSeen, redis, setKept, setStatus } from "@/lib/store";
 import { changesFromProfily } from "@/lib/track";
 import type { Award, Change, Outcome, ScoredTender, Status, WatchedProfile } from "@/lib/types";
 import { currentUser, userKey, users, withUser } from "@/lib/users";
@@ -23,16 +25,33 @@ export async function GET(req: Request) {
   }
   // každý uživatel má svá hlídání, sledované, upozornění i e-mail – projdeme je po jednom
   const list = users().length ? users() : [await currentUser()];
-  const log: string[] = [];
-  const started = Date.now();
-  for (const u of list) {
-    const lines = await withUser(u, () => runFor(req, started));
-    log.push(...lines.map((l) => (list.length > 1 ? `${u.name}: ${l}` : l)));
+  const url = new URL(req.url);
+  const extra = url.pathname !== "/api/cron";
+  const worker = url.searchParams.get("account");
+  const domain = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  // Každý účet dostane vlastní časový limit funkce. Cílem je výhradně doména z konfigurace.
+  if (worker === null && list.length > 1 && domain && process.env.VERCEL_ENV === "production") {
+    const jobs = await Promise.allSettled(list.map(async (_, i) => {
+      const r = await fetch("https://" + domain + url.pathname + "?account=" + i, {
+        headers: { authorization: "Bearer " + secret }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(290000),
+      });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return (await r.json()).log;
+    }));
+    const ok = jobs.every(j => j.status === "fulfilled");
+    return Response.json({ ok, log: jobs.flatMap((j,i) => j.status === "fulfilled" ? j.value : ["Selhal účet " + i]) }, { status: ok ? 200 : 502 });
   }
-  return Response.json({ ok: true, log });
+  const targets = worker === null ? list : list.filter((_, i) => String(i) === worker);
+  if (!targets.length) return new Response(null, { status: 400 });
+  const batch = await snapshot();
+  const jobs = await Promise.allSettled(targets.map(u => withUser(u, () =>
+    oncePerAccount(batch, extra, key => runFor(req, Date.now(), extra, batch, key)))));
+  const ok = jobs.every(j => j.status === "fulfilled");
+  const log = jobs.flatMap((j,i) => (j.status === "fulfilled" ? j.value : ["Chyba zpracování účtu"]).map(s => targets[i].name + " " + s));
+  return Response.json({ ok, log }, { status: ok ? 200 : 500 });
 }
 
-async function runFor(req: Request, started: number): Promise<string[]> {
+async function runFor(req: Request, started: number, extra: boolean, batch: Snapshot, sendKey: string) {
   const defaultMin = Number(process.env.WATCH_MIN_SCORE) || 75;
   // hlídání uložená se starými klíčovými slovy oblasti hledají s novými (ručně upravená se nemění)
   const saved = (await getProfiles()).filter((p) => p.watch).map(upgradeProfile);
@@ -50,14 +69,15 @@ async function runFor(req: Request, started: number): Promise<string[]> {
   const days = redis ? 30 : 1;
   const matches: AlertGroup[] = [];
   const log: string[] = [];
+  let retry = false;
   const partial = new Set<string>(); // zdroje, které ráno vrátily jen část nebo selhaly
 
   for (const p of profiles) {
-    for (const mode of ["open", "upcoming"] as const) {
+    for (const mode of (extra ? ["open"] as const : ["open", "upcoming"] as const)) {
       try {
         const minScore = p.minScore || defaultMin;
         // NEN naživo jen krátce, ať ranní běh stihne všechna hlídání (zakázky z NEN jsou i ve sběru profilů)
-        const r = await runSearch({ ...p, mode, days, minScore, nenBudgetMs: 20_000 });
+        const r = await runSearch({ ...p, mode, days, minScore, nenBudgetMs: 20_000 }, undefined, extra);
         // bez AI klíče mají zakázky skóre -1 – e-mailem posíláme jen ohodnocené
         const good = r.results.filter((t) => t.score >= minScore);
         const fresh = await filterUnseen(good.map((t) => t.id));
@@ -67,7 +87,8 @@ async function runFor(req: Request, started: number): Promise<string[]> {
           // NEN má ráno záměrně jen 20 s – co nestihne, pokrývá noční sběr profilů; hlásíme to, ale ne jako chybu
           else if (s.partial) partial.add(`${s.name}: ${s.partial}`);
         }
-        const noAi = r.warnings.find((w) => /limit za AI|bez AI hodnocení|AI hodnocení zčásti/.test(w));
+        const noAi = r.warnings.find((w) => /Placenou AI|bez AI hodnocení|AI hodnocení zčásti|AI nevrátila/.test(w));
+        if (noAi && r.results.some(t => t.score < 0)) retry = true;
         log.push(
           `${p.name}/${mode}: ${r.open} aktuálních, ${good.length} vhodných (skóre ${minScore}+), ${tenders.length} nových` +
             (good.length > tenders.length ? `, ${good.length - tenders.length} už dřív posláno` : "") +
@@ -75,6 +96,7 @@ async function runFor(req: Request, started: number): Promise<string[]> {
         );
         if (tenders.length) matches.push({ profile: p.name, tenders });
       } catch (e: any) {
+        retry = true;
         log.push(`${p.name}/${mode}: chyba ${e.message}`);
       }
     }
@@ -83,34 +105,43 @@ async function runFor(req: Request, started: number): Promise<string[]> {
   const groups = groupAlerts(matches);
 
   // sledované zakázky: změny podle dnešních dat z profilů a blížící se lhůty (jen s databází)
-  const changed: { tender: ScoredTender; changes: Change[] }[] = [];
+  type Update = { tender: ScoredTender; changes: Change[] };
+  const pendingKey = await userKey("pendingChanges");
+  const changed: Update[] = redis ? (await redis.get<Update[]>(pendingKey) ?? []) : [];
   const questionSoon: { t: ScoredTender; estimated: boolean }[] = [];
   const deadlines: ScoredTender[] = [];
   if (redis) {
     const state = await getState();
     const statuses = (state.db ? state.statuses : {}) as Record<string, Status>;
     const marked = (await getMarkedTenders()).filter((t) => ["maybe", "bid", "sent"].includes(statuses[t.id]));
+    for (let i=changed.length-1;i>=0;i--) if (!marked.some(t => t.id === changed[i].tender.id)) changed.splice(i,1);
     const kept = await getKept();
     const updated = new Map<string, ScoredTender>();
     for (const f of changesFromProfily(marked)) {
       updated.set(f.tender.id, f.tender);
-      changed.push(f);
+      const prev = changed.find(x => x.tender.id === f.tender.id);
+      if (prev) {
+        prev.tender = f.tender;
+        prev.changes.push(...f.changes);
+      } else changed.push(f);
+      await redis.set(pendingKey, changed, { ex: 14 * 86400 });
       await setStatus(f.tender, statuses[f.tender.id]);
       await setKept("changes", f.tender.id, [...(kept?.changes[f.tender.id] ?? []), ...f.changes]);
     }
     // Lhůty, dotazy i push musí už v tomto běhu vycházet z nové verze.
-    const active = marked.map((t) => updated.get(t.id) ?? t);
+    const active = marked.map((t) => current(updated.get(t.id) ?? t));
     const day = (n: number) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
-    deadlines.push(
+    if (!extra) deadlines.push(
       ...active
         .filter((t) => ["maybe", "bid"].includes(statuses[t.id]) && t.deadline)
-        .filter((t) => (t.deadline! >= day(0) && t.deadline! <= day(3)) || t.deadline === day(7))
+        .flatMap(t => future(t).filter(d => d.date <= day(3) || d.date === day(7))
+          .map(d => ({ ...t, deadline: d.date, deadlines: [d] })))
         .sort((a, b) => a.deadline!.localeCompare(b.deadline!)),
     );
     log.push(`sledované: ${active.length}, změny: ${changed.length}, blížící se lhůty: ${deadlines.length}`);
     // poslední den na dotazy za 2 dny (z rozboru, jinak odhad)
     const analyses = (kept?.analysis ?? {}) as Record<string, { questionsDeadline?: string }>;
-    for (const t of active.filter((x) => ["maybe", "bid"].includes(statuses[x.id]))) {
+    if (!extra) for (const t of active.filter((x) => ["maybe", "bid"].includes(statuses[x.id]))) {
       const q = questionsDeadline(t.deadline, analyses[t.id]?.questionsDeadline);
       if (q && q.date === day(2)) questionSoon.push({ t, estimated: q.estimated });
     }
@@ -119,7 +150,7 @@ async function runFor(req: Request, started: number): Promise<string[]> {
   // sledovaní zadavatelé: cokoli nového od nich, i mimo klíčová slova
   const buyerNews: { buyer: string; tenders: ScoredTender[] }[] = [];
   if (redis) {
-    const fresh = await buyerTenders(await getBuyers());
+    const fresh = await buyerTenders(await getBuyers(), extra);
     const unseen = await filterUnseen(fresh.map((t) => t.id));
     for (const g of groups) for (const t of g.tenders) unseen.delete(t.id); // už je v e-mailu mezi novými
     for (const t of fresh.filter((x) => unseen.has(x.id))) {
@@ -132,7 +163,7 @@ async function runFor(req: Request, started: number): Promise<string[]> {
 
   // sledovaní konkurenti: nové výhry a smlouvy (id s předponou, ať se nepletou se zakázkami)
   const competitorNews: { name: string; awards: Award[] }[] = [];
-  if (redis) {
+  if (redis && !extra) {
     const wins = await competitorWins(await getCompetitors());
     const unseen = await filterUnseen(wins.flatMap((c) => c.awards.map((a) => `c:${a.id}`)));
     for (const c of wins) {
@@ -144,7 +175,7 @@ async function runFor(req: Request, started: number): Promise<string[]> {
 
   // ranní posouzení nejlepších nových zakázek (zapíná se v Nastavení, počítá se do měsíčního limitu)
   const morning: { tender: ScoredTender; verdict: string; reason: string }[] = [];
-  if (redis && process.env.ANTHROPIC_API_KEY) {
+  if (redis && !extra && process.env.ANTHROPIC_API_KEY) {
     const ui = ((await getState()) as { ui?: Record<string, any> }).ui ?? {};
     const prefs = ui["zr-prefs"] ?? {};
     const howMany = Math.min(3, Number(prefs.morning) || 0);
@@ -163,7 +194,6 @@ async function runFor(req: Request, started: number): Promise<string[]> {
           best.map(({ t, profile }) =>
             assessTender({ tender: t, profile, company, references, texts: [], model: prefs.model === "opus" ? "opus" : "haiku" })
               .then(async (r) => {
-                await addSpend(r.cost);
                 await Promise.all([setKept("assess", t.id, r.data), setKept("analysis", t.id, r.analysis)]);
                 const stop = r.data.qualification.filter((q) => q.status === "nesplněno").length;
                 morning.push({
@@ -181,7 +211,7 @@ async function runFor(req: Request, started: number): Promise<string[]> {
   }
 
   // smlouvy sledovaných subjektů v Registru smluv
-  const contractNews: SignedContract[] = redis ? await checkContracts().catch(() => []) : [];
+  const contractNews: SignedContract[] = redis && !extra ? await checkContracts().catch(() => []) : [];
   if (redis) log.push(`smlouvy sledovaných subjektů: ${contractNews.length} nových`);
 
   // upozornění na telefon: shrnutí nových, každá blížící se lhůta, každý sledovaný zadavatel
@@ -192,6 +222,13 @@ async function runFor(req: Request, started: number): Promise<string[]> {
     // ťuknutí na upozornění otevře rovnou detail zakázky (/?z=id), ne jen úvodní stránku
     const link = (t: { id: string }) => `/?z=${encodeURIComponent(t.id)}`;
     await keepAlerted([...groups.flatMap((g) => g.tenders), ...buyerNews.flatMap((g) => g.tenders)]).catch(() => {});
+    if (count) {
+      const k = await userKey("morningTips");
+      const previous = await redis.get<ScoredTender[]>(k) ?? [];
+      const next = new Map<string, ScoredTender>();
+      for (const t of [...groups.flatMap(g => g.tenders), ...previous]) if (!next.has(t.id)) next.set(t.id, t);
+      await redis.set(k, [...next.values()].slice(0,50), { ex: 7 * 86400 });
+    }
     if (count)
       pushed += await sendPush({
         title: `${count} ${count === 1 ? "nová zakázka" : count < 5 ? "nové zakázky" : "nových zakázek"}`,
@@ -200,7 +237,7 @@ async function runFor(req: Request, started: number): Promise<string[]> {
         tag: "nove",
       });
     for (const t of deadlines.filter((x) => x.deadline! <= new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10)))
-      pushed += await sendPush({ title: "Blíží se lhůta", body: `${t.deadline!.split("-").reverse().join(". ")} – ${t.title}`, url: link(t), tag: `lhuta-${t.id}` });
+      pushed += await sendPush({ title: "Blíží se lhůta", body: `${cutoffText(t.deadlines![0])} – ${t.title}`, url: link(t), tag: `lhuta-${t.id}-${t.deadlines![0].lot ?? t.deadline}` });
     for (const g of buyerNews)
       pushed += await sendPush({ title: g.buyer, body: `Nová zakázka: ${g.tenders[0].title}`, url: link(g.tenders[0]), tag: `zadavatel-${g.buyer}` });
     for (const [subject, list] of Object.entries(Object.groupBy(contractNews, (c) => c.subject)))
@@ -227,7 +264,7 @@ async function runFor(req: Request, started: number): Promise<string[]> {
     : new URL(req.url).origin;
 
   // v pondělí navíc přehled týdne
-  if (redis && new Date().getUTCDay() === 1) {
+  if (!extra && redis && new Date().getUTCDay() === 1) {
     try {
       const state = await getState();
       const statuses = (state.db ? state.statuses : {}) as Record<string, Status>;
@@ -266,6 +303,7 @@ async function runFor(req: Request, started: number): Promise<string[]> {
       : new URL(req.url).origin;
     try {
       await sendAlert(groups, appUrl, {
+        key: sendKey, extra, batch,
         changed,
         deadlines,
         buyers: buyerNews,
@@ -276,10 +314,12 @@ async function runFor(req: Request, started: number): Promise<string[]> {
       accepted = true;
       log.push("Resend přijal e-mail");
     } catch (e: any) {
+      retry = true;
       log.push(`e-mail selhal: ${e.message}`);
     }
     if (accepted) {
       try {
+        if (redis && changed.length) await redis.del(pendingKey);
         await markSeen([
           ...[...groups, ...buyerNews].flatMap((g) => g.tenders.map((t) => t.id)),
           ...competitorNews.flatMap((c) => c.awards.map((a) => `c:${a.id}`)),
@@ -294,15 +334,18 @@ async function runFor(req: Request, started: number): Promise<string[]> {
   if (redis) {
     const entry = {
       at: new Date().toISOString(),
+      batch, extra, accepted,
+      lagMinutes: accepted && batch.availableAt ? Math.max(0,Math.round((Date.now() - Date.parse(batch.availableAt))/60000)) : null,
+      duplicateIds: matches.reduce((n,g) => n + g.tenders.length, 0) - groups.reduce((n,g) => n + g.tenders.length, 0),
       log: log.slice(-16),
       sent: (accepted ? groups : []).flatMap((g) => g.tenders.map((t) => ({ title: t.title.slice(0, 140), score: t.score, profile: g.profile }))).slice(0, 40),
       partial: [...partial].slice(0, 12),
     };
     try {
       const prev = (await redis.get<(typeof entry)[]>(await userKey("mailHistory"))) ?? [];
-      await redis.set(await userKey("mailHistory"), [entry, ...prev].slice(0, 14));
+      await redis.set(await userKey("mailHistory"), [entry, ...prev].filter(x => Date.parse(x.at) >= Date.now() - 14 * 86400_000).slice(0, 100));
       await redis.set(await userKey("mailLog"), entry);
     } catch {}
   }
-  return log;
+  return { log, done: accepted || !retry };
 }

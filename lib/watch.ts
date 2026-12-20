@@ -40,12 +40,12 @@ async function hlidacByIco(ico: string, since: string): Promise<Tender[]> {
 }
 
 /** Otevřené zakázky sledovaných zadavatelů, nejnovější první. Skóre -1 = AI je nehodnotila. */
-export async function buyerTenders(buyers: WatchedBuyer[]): Promise<ScoredTender[]> {
+export async function buyerTenders(buyers: WatchedBuyer[], profilesOnly = false): Promise<ScoredTender[]> {
   if (!buyers.length) return [];
   const since = new Date(Date.now() - 60 * 86400_000).toISOString().slice(0, 10);
   const lists = await Promise.all([
     Promise.resolve(profilyByBuyer(buyers.map((b) => b.name))),
-    ...buyers.filter((b) => b.ico).map((b) => hlidacByIco(b.ico!, since).catch(() => [])),
+    ...(profilesOnly ? [] : buyers).filter((b) => b.ico).map((b) => hlidacByIco(b.ico!, since).catch(() => [])),
   ]);
   const seen = new Set<string>();
   return lists

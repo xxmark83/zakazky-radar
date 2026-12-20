@@ -1,3 +1,4 @@
+import { BudgetError, costUsd, reserve } from "./budget";
 import Anthropic from "@anthropic-ai/sdk";
 
 const client = new Anthropic();
@@ -5,16 +6,42 @@ const client = new Anthropic();
 // Opus je přesnější, Haiku asi 40× levnější. Volí se v Nastavení, výchozí je AI_MODEL nebo haiku
 // (do limitu 5 $ měsíčně se Opus při denním hledání sotva vejde).
 export type ModelChoice = "opus" | "haiku";
-const MODELS: Record<ModelChoice, { id: string; input: number; output: number }> = {
-  opus: { id: "claude-opus-5-5", input: 4, output: 20 }, // $ za milion tokenů
-  haiku: { id: "claude-haiku-5-5", input: 0.1, output: 0.5 },
-};
+const MODELS = { opus: { id: "claude-opus-5-5" }, haiku: { id: "claude-haiku-5-5" } };
 export const pickModel = (m?: string): ModelChoice =>
   m === "haiku" || m === "opus" ? m : process.env.AI_MODEL === "opus" ? "opus" : "haiku";
 
 export type AiResult<T> = { data: T; cost: number };
 
-/** Jeden dotaz se strukturovanou odpovědí (JSON podle schématu). Vrací i cenu v USD. */
+// Počítání vstupu je odhad. Rezerva počítá s 10 % navíc, režií formátu a plným výstupem.
+// Při nejasném výsledku (např. přerušený stream) držíme rezervaci, abychom neúčtovali nulu.
+async function metered(model: ModelChoice, params: any) {
+  const { max_tokens, ...request } = params;
+  let input;
+  try {
+    input = (await client.messages.countTokens(request, { timeout: 20000 })).input_tokens;
+  } catch {
+    throw new BudgetError("Nelze ověřit cenu vstupu. Placené volání se nespustilo.");
+  }
+  const ceiling = Math.ceil(input * 1.1) + 1024;
+  const settle = await reserve(costUsd(model, ceiling * 1.25, max_tokens, ceiling));
+  let response;
+  try {
+    const options = { maxRetries: 0 };
+    response = max_tokens > 20000
+      ? await client.messages.stream(params, options).finalMessage()
+      : await client.messages.create(params, options);
+  } catch (e) {
+    if (e instanceof Anthropic.APIError && e.status && e.status >= 400 && e.status < 500 && e.status !== 408) await settle(0);
+    throw e;
+  }
+  const u = response.usage;
+  if (!u || !Number.isFinite(u.input_tokens) || !Number.isFinite(u.output_tokens)) throw new BudgetError("Chybí vyúčtování AI, rezervace zůstala v limitu.");
+  const write = u.cache_creation_input_tokens ?? 0, read = u.cache_read_input_tokens ?? 0;
+  const cost = costUsd(model, u.input_tokens + write * 1.25 + read * 0.1, u.output_tokens, u.input_tokens + write + read);
+  await settle(cost);
+  return { response, cost };
+}
+
 export async function askJson<T>(opts: {
   model: ModelChoice;
   system: string;
@@ -31,29 +58,10 @@ export async function askJson<T>(opts: {
     system: opts.system,
     messages: [{ role: "user", content: opts.content }],
   };
-  // Dlouhé výstupy (posouzení zakázky má limit 24 000 tokenů) se musí přenášet průběžně (stream): obyčejný požadavek
-  // knihovna nad ~21 000 tokenů odmítne ještě před odesláním („Streaming is required…“), takže posouzení dřív
-  // nikdy neproběhlo. Kratší dotazy (hodnocení zakázek, návrh nabídky) jdou dál obyčejně, jak jsou odzkoušené.
-  // Opus při odmítnutí zkusí záložní model na straně serveru; Haiku tuhle volbu nemá
-  const streamed = params.max_tokens > 20000;
-  const beta = { ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } as any;
-  const response: any =
-    opts.model === "opus"
-      ? streamed
-        ? await client.beta.messages.stream(beta).finalMessage()
-        : await client.beta.messages.create(beta)
-      : streamed
-        ? await client.messages.stream(params as any).finalMessage()
-        : await client.messages.create(params as any);
-
+  const { response, cost } = await metered(opts.model, params);
   if (response.stop_reason === "refusal") throw new Error("AI odmítla dotaz zpracovat");
   if (response.stop_reason === "max_tokens") throw new Error("AI odpověď se nevešla do limitu");
   const text = response.content.flatMap((b: any) => (b.type === "text" ? [b.text] : [])).join("");
-  const u = response.usage ?? {};
-  const inputTokens = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) * 0.1;
-  // Haiku 5.5: nad 100 tis. tokenů vstupu (velká zadávací dokumentace) je cena 5× vyšší: 0,50 $ / 2,50 $
-  const long = opts.model === "haiku" && inputTokens > 100_000;
-  const cost = (inputTokens * (long ? 0.5 : m.input) + (u.output_tokens ?? 0) * (long ? 2.5 : m.output)) / 1e6;
   return { data: JSON.parse(text) as T, cost };
 }
 
@@ -62,13 +70,13 @@ export type Cited = { text: string; cites: { doc: string; where: string }[] };
 /** Odpověď volným textem s citacemi z přiložených dokumentů (otázky nad zadávací dokumentací). */
 export async function askCited(opts: { model: ModelChoice; system: string; content: object[]; texts?: string[] }): Promise<AiResult<Cited>> {
   const m = MODELS[opts.model];
-  const response: any = await client.messages.create({
+  const { response, cost } = await metered(opts.model, {
     model: m.id,
     max_tokens: 4000,
     output_config: { effort: "low" },
     system: opts.system,
     messages: [{ role: "user", content: opts.content }],
-  } as any);
+  });
   if (response.stop_reason === "refusal") throw new Error("AI odmítla dotaz zpracovat");
   const cites: Cited["cites"] = [];
   let text = "";
@@ -76,8 +84,10 @@ export async function askCited(opts: { model: ModelChoice; system: string; conte
     if (b.type !== "text") continue;
     text += b.text;
     for (const c of b.citations ?? []) {
+      if (!("document_index" in c)) continue;
       // u textu z prohlížeče je strana ve značce „[str. N]“ před citovaným místem
       const fromText = () => {
+        if (c.type !== "char_location") return "text";
         const src = opts.texts?.[c.document_index] ?? "";
         const before = src.slice(0, c.start_char_index ?? 0);
         const m = [...before.matchAll(/\[str\. (\d+)\]/g)].pop();
@@ -93,9 +103,5 @@ export async function askCited(opts: { model: ModelChoice; system: string; conte
       if (!cites.some((x) => x.doc === doc && x.where === where)) cites.push({ doc, where });
     }
   }
-  const u = response.usage ?? {};
-  const inputTokens = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) * 1.25 + (u.cache_read_input_tokens ?? 0) * 0.1;
-  const long = opts.model === "haiku" && inputTokens > 100_000;
-  const cost = (inputTokens * (long ? 0.5 : m.input) + (u.output_tokens ?? 0) * (long ? 2.5 : m.output)) / 1e6;
   return { data: { text: text.trim(), cites }, cost };
 }

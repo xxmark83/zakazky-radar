@@ -1,7 +1,7 @@
 import { pickModel } from "@/lib/ai";
 import { assessTender, UPLOAD_MAX } from "@/lib/assess";
 import { getCompany, getReferences } from "@/lib/company";
-import { addSpend, setKept } from "@/lib/store";
+import { setKept } from "@/lib/store";
 import type { Tender } from "@/lib/types";
 import { aiBudgetLeft, BUDGET_ERROR } from "@/lib/budget";
 
@@ -16,7 +16,7 @@ export async function POST(req: Request) {
   try {
     const [company, references] = await Promise.all([getCompany(), getReferences()]);
     const r = await assessTender({ tender: body.tender, profile: body.profile, company, references, texts, model: pickModel(body.model) });
-    await Promise.all([addSpend(r.cost), setKept("assess", body.tender.id, r.data), setKept("analysis", body.tender.id, r.analysis)]).catch(() => {});
+    await Promise.all([setKept("assess", body.tender.id, r.data), setKept("analysis", body.tender.id, r.analysis)]).catch(() => {});
     return Response.json({ data: r.data, analysis: r.analysis, cost: r.cost });
   } catch (e: any) {
     return Response.json({ error: `AI selhala: ${e.message}` }, { status: 500 });

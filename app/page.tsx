@@ -4,6 +4,7 @@ import { createContext, Fragment, useContext, useEffect, useRef, useState } from
 import { createPortal } from "react-dom";
 import type { GuideChapter } from "@/lib/guide";
 import { makeDocx, type Block } from "@/lib/docx";
+import { current, future, schedule, cutoffText, isOpen, calendarTime, pragueDay } from "@/lib/deadlines";
 import { questionsDeadline, winChance } from "@/lib/bidmath";
 import { coverSheet, eligibility, referenceList } from "@/lib/templates";
 import type { Company, Reference } from "@/lib/company";
@@ -201,9 +202,9 @@ const scoreColor = (s: number) => (s < 0 ? "var(--low)" : s >= 75 ? "var(--good)
 const scoreLabel = (s: number) => (s < 0 ? "bez AI" : s >= 75 ? "sedí" : s >= 50 ? "částečně" : "slabě");
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 // dnešek v místním čase (ne UTC – kolem půlnoci by jinak ukazoval včerejšek)
-const today = () => new Date().toLocaleDateString("sv-SE");
+const today = () => pragueDay();
 // uložené výsledky bez zakázek, kterým mezitím prošla lhůta
-const loadResults = () => load<ScoredTender[]>("zr-results", []).filter((t) => !t.deadline || t.deadline.slice(0, 10) >= today());
+const loadResults = () => load<ScoredTender[]>("zr-results", []).filter(t => isOpen(t)).map(t => current(t));
 
 // Skóre se pamatují podle textu „Co nabízím“ (lib/profile-key.ts) – po jeho změně AI hodnotí znovu.
 const SCORE_CAP = 5000;
@@ -238,24 +239,25 @@ function exportCsv(rows: ScoredTender[]) {
 // lhůta do kalendáře s připomenutím 2 dny předem
 function exportIcs(t: ScoredTender) {
   const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/[,;]/g, (m) => `\\${m}`).replace(/\n/g, "\\n");
-  const day = t.deadline!.replace(/-/g, "");
   const text = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//zakazky-radar//CS",
+    ...schedule(t).flatMap((d, i) => [
     "BEGIN:VEVENT",
-    `UID:${t.id}@zakazky-radar`,
+    `UID:${esc(t.id)}-${esc(d.lot ?? String(i))}@zakazky-radar`,
     `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`,
-    `DTSTART;VALUE=DATE:${day}`,
-    `SUMMARY:${esc(`Lhůta: ${t.title}`)}`,
+    calendarTime(d),
+    `SUMMARY:${esc(`Lhůta ${d.lot ?? ""} · ${t.title}`)}`,
     `DESCRIPTION:${esc(`${t.buyer}\n${t.url}`)}`,
-    `URL:${t.url}`,
+    ...(typeof t.url === "string" ? [`URL:${esc(t.url)}`] : []),
     "BEGIN:VALARM",
     "TRIGGER:-P2D",
     "ACTION:DISPLAY",
     "DESCRIPTION:Lhůta za 2 dny",
     "END:VALARM",
     "END:VEVENT",
+    ]),
     "END:VCALENDAR",
   ].join("\r\n");
   download(`lhuta-${t.id}.ics`, text, "text/calendar");
@@ -1317,12 +1319,14 @@ function SearchTab(props: {
   // „Sedí“ (75+) nahoře, „Možná“ (pod 75) sbalené pod nimi – jen při řazení podle skóre ve „Vše“.
   // Nehodnocené (bez AI) zůstávají nahoře, ať nezapadnou.
   const isMaybe = (t: ScoredTender) => t.score >= 0 && t.score < 75;
-  const split = sort === "score" && filter === "all" && shown.some(isMaybe) && shown.some((t) => !isMaybe(t));
-  const strong = split ? shown.filter((t) => !isMaybe(t)) : shown;
-  const maybe = split ? shown.filter(isMaybe) : [];
+  const verify = shown.filter(t => t.kind === "open" && !t.deadline && t.source !== "DNS");
+  const regular = shown.filter(t => t.deadline || t.kind !== "open" || t.source === "DNS");
+  const split = sort === "score" && filter === "all" && regular.some(isMaybe) && regular.some((t) => !isMaybe(t));
+  const strong = split ? regular.filter((t) => !isMaybe(t)) : regular;
+  const maybe = split ? regular.filter(isMaybe) : [];
   const newer = strong.filter(isNew);
   const older = strong.filter((t) => !isNew(t));
-  const ordered = [...newer, ...older, ...(maybeOpen ? maybe : [])];
+  const ordered = [...newer, ...older, ...verify, ...(maybeOpen ? maybe : [])];
 
   const card = (t: ScoredTender) => (
     <TenderCard
@@ -1634,6 +1638,7 @@ function SearchTab(props: {
               </Fragment>
             ) : null,
           )}
+        {!loading && verify.length > 0 && <><div className="since-line">Ověřit lhůtu ({verify.length})</div>{verify.map(card)}</>}
         {!loading && maybe.length > 0 && (
           <>
             <button
@@ -1774,7 +1779,7 @@ function Deadline({ d, short, icon }: { d: string | null; short?: boolean; icon?
     return (
       <span className="deadline none">
         {icon && <Icon n="clock" size={14} />}
-        lhůta neuvedena
+        ověřit lhůtu
       </span>
     );
   return (
@@ -1998,7 +2003,7 @@ function TenderCard(props: {
                 přidat se lze kdykoli
               </span>
             ) : (
-              <Deadline d={t.deadline} icon />
+              <span><Deadline d={t.deadline} icon />{t.deadlines?.length ? <small className="hint"> {future(t)[0]?.time} {t.deadlines.length > 1 && " · více lhůt"}</small> : null}</span>
             )}
           </div>
           <h3>
@@ -2059,7 +2064,7 @@ function TenderCard(props: {
 const CHANGE_LABEL: Record<Change["field"], string> = { deadline: "Lhůta", title: "Název", value: "Hodnota", description: "Popis" };
 
 const changeValue = (c: Change, v: string) =>
-  c.field === "deadline" && /^\d{4}-\d\d-\d\d/.test(v)
+  c.field === "deadline" && /^\d{4}-\d\d-\d\d$/.test(v)
     ? new Date(v).toLocaleDateString("cs-CZ")
     : c.field === "value" && Number(v)
       ? money(Number(v))
@@ -2383,9 +2388,10 @@ function Detail(props: {
         </div>
         <dl className="facts">
           <div>
-            <dt>Lhůta</dt>
+            <dt>{t.deadlines?.length && t.deadlines.length > 1 ? "Lhůty částí" : "Lhůta"}</dt>
             <dd>
-              <Deadline d={t.deadline} short />
+              {isOpen(t) ? <Deadline d={t.deadline} short /> : "Lhůta uplynula"}
+              {t.deadlines?.map((d,i) => <div key={i} className={isOpen({ deadline: d.date, deadlines: [d] }) ? "cutoff" : "hint cutoff"}>{cutoffText(d)}</div>)}
             </dd>
           </div>
           <div>
@@ -5088,11 +5094,15 @@ function EventList({ events, who }: { events: { at: string; user?: string; event
 // Správa účtů (jen vlastník): které oblasti smí ostatní hledat a jestli smí upravovat klíčová slova
 // ---------- stav stažených dat a e-mailů ----------
 type DataSet = { id: string; name: string; what: string; count: string; updated: string | null; where: string; next: string | null; done?: number; pending?: string; late?: boolean };
-type MailRun = { at: string; log: string[]; sent?: { title: string; score: number; profile: string }[]; partial?: string[] };
+type MailRun = { at: string; extra?: boolean; batch?: import("@/lib/batches").Snapshot; accepted?: boolean; duplicateIds?: number; lagMinutes?: number | null; log: string[]; sent?: { title: string; score: number; profile: string }[]; partial?: string[] };
 // jeden ranní běh: co se stalo, které zakázky šly do e-mailu a které zdroje byly neúplné
 function MailRunView({ run }: { run: MailRun }) {
   return (
     <>
+      {run.batch && <p className="hint run-stamp">{run.extra ? "Doplnění" : "Ráno"} · {run.batch.id} · profily {when(run.batch.profiles)} · RSS {when(run.batch.feed)}
+        <br/>První načtení {when(run.batch.availableAt)} · sloučené duplicity {run.duplicateIds ?? 0}
+        {run.lagMinutes != null ? " · přijetí služby za " + run.lagMinutes + " min od načtení" : " · bez potvrzení odeslání"}
+      </p>}
       <ul className="mail-log">
         {run.log.map((l, i) => (
           <li key={i} className={/selhal|chyba/i.test(l) ? "err" : ""}>
@@ -5119,6 +5129,7 @@ function MailRunView({ run }: { run: MailRun }) {
 }
 type DataStatusRes = {
   datasets: DataSet[];
+  batch?: import("@/lib/batches").Snapshot;
   running: { name: string; started: string; url: string }[];
   mail: { to: string | null; from: string; testSender: boolean; ready: boolean; cron: boolean; last: MailRun | null; history?: MailRun[] };
   refresh: { ready: boolean; request: { id: string } | null; done: { id: string; at: string } | null } | null;
@@ -5184,7 +5195,7 @@ function DataStatus({ part }: { part: "data" | "mail" }) {
           </div>
           <span>{m.to ?? "žádná adresa – doplň ji ve Vercelu za dvojtečku: OWNER_JMENO=otisk:e-mail"}</span>
           <span className="hint">
-            Odesílatel {m.from}, každé ráno kolem 6:00 (v létě 7:00), jen když je něco nového. V pondělí navíc týdenní přehled.
+            Odesílatel {m.from}, každé ráno kolem 6:00 (v létě 7:00), jen když je něco nového. Po sběru může přijít doplnění. V pondělí navíc týdenní přehled.
           </span>
           {m.testSender && (
             <span className="hint">
@@ -5197,13 +5208,13 @@ function DataStatus({ part }: { part: "data" | "mail" }) {
         </div>
         <div className="data-row">
           <div className="data-head">
-            <b>Poslední ranní běh</b>
+            <b>Poslední kontrola upozornění</b>
             <span className="hint">{m.last ? when(m.last.at) : "zatím žádný záznam"}</span>
           </div>
           {m.last && <MailRunView run={m.last} />}
           {m.history?.length ? (
             <details className="mail-hist">
-              <summary>Předchozí běhy ({m.history.length}) – proč zakázka přišla nebo nepřišla</summary>
+              <summary>Předchozí běhy za 14 dní ({m.history.length}) – proč zakázka přišla nebo nepřišla</summary>
               {m.history.map((r) => (
                 <div key={r.at} className="run">
                   <b>{new Date(r.at).toLocaleString("cs-CZ", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })}</b>
@@ -5320,6 +5331,7 @@ function DataStrip({ open }: { open: () => void }) {
       </button>
       {show && (
         <>
+          {d.batch && <p className="hint run-stamp">Verze {d.batch.id} · začátek sběru {when(d.batch.startedAt)} · dokončení {when(d.batch.finishedAt)} · první načtení {when(d.batch.availableAt)}</p>}
           <DataDetails d={d} grid />
           <p className="data-line-foot">
             <button className="link" onClick={open}>

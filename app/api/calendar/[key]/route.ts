@@ -1,3 +1,4 @@
+import { calendarTime, schedule } from "@/lib/deadlines";
 import { calendarKey, sameText } from "@/lib/session";
 import { questionsDeadline } from "@/lib/bidmath";
 import { getKept, getMarkedTenders, getState } from "@/lib/store";
@@ -61,23 +62,21 @@ async function ics() {
           "END:VEVENT",
         ]
       : [];
-    const next = new Date(new Date(t.deadline!).getTime() + 86400_000).toISOString();
-    return [
+    return [...schedule(t).flatMap((d,i) => [
       "BEGIN:VEVENT",
-      `UID:${t.id.replace(/[^a-zA-Z0-9-]/g, "")}@zakazky-radar`,
+      `UID:${t.id.replace(/[^a-zA-Z0-9-]/g, "")}-${esc(d.lot || String(i))}@zakazky-radar`,
       `DTSTAMP:${stamp}`,
-      `DTSTART;VALUE=DATE:${ymd(t.deadline!)}`,
-      `DTEND;VALUE=DATE:${ymd(next)}`,
-      `SUMMARY:${esc(`Lhůta: ${t.title}`)}`,
+      calendarTime(d),
+      `SUMMARY:${esc(`Lhůta ${d.lot ?? ""} · ${t.title}`)}`,
       `DESCRIPTION:${esc(`${t.buyer}\nStav: ${LABEL[statuses[t.id]]}\n${t.url}`)}`,
-      `URL:${t.url}`,
+      ...(typeof t.url === "string" ? [`URL:${esc(t.url)}`] : []),
       "BEGIN:VALARM",
       "ACTION:DISPLAY",
       `DESCRIPTION:${esc(`Za 3 dny končí lhůta: ${t.title}`)}`,
       "TRIGGER:-P3D",
       "END:VALARM",
       "END:VEVENT",
-      ...qEvent,
+    ]), ...qEvent,
     ];
   });
   const ics = [

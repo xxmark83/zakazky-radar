@@ -65,7 +65,7 @@ async function get(url: string) {
     const wait = lastAt + GAP_MS - Date.now();
     if (wait > 0) await sleep(wait);
     // status 0 = spojení spadlo (fetch failed) – zkusíme znovu stejně jako 503
-    const res = await fetch(url, { cache: "no-store", headers: { "User-Agent": "zakazky-radar" } }).catch(() => null);
+    const res = await fetch(url, { signal: AbortSignal.timeout(12_000), cache: "no-store", headers: { "User-Agent": "zakazky-radar" } }).catch(() => null);
     lastAt = Date.now();
     if (res?.ok) return res.text();
     const status = res?.status ?? 0;
@@ -157,6 +157,7 @@ export async function fetchNen(opts: { keywords: string[]; budgetMs?: number }):
           buyer,
           published: null,
           deadline,
+          deadlines: deadline ? [{ date: deadline, time: lhuta.match(/\b([01]?\d|2[0-3]):[0-5]\d\b/)?.[0].padStart(5,"0") }] : [],
           value: null,
           currency: null,
           cpv: [],

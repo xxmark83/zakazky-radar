@@ -1,3 +1,4 @@
+import { cutoff, current } from "../deadlines";
 import type { Region } from "../regions";
 import type { Award, Tender } from "../types";
 
@@ -44,6 +45,8 @@ const TENDER_FIELDS = [
   "buyer-name",
   "publication-date",
   "deadline-receipt-tender-date-lot",
+  "deadline-receipt-tender-time-lot",
+  "identifier-lot",
   "estimated-value-proc",
   "estimated-value-cur-proc",
   "classification-cpv",
@@ -96,6 +99,7 @@ async function search(query: string, fields: string[], max: number): Promise<any
     let res!: Response;
     for (let attempt = 0; attempt < 3; attempt++) {
       res = await fetch(TED_URL, {
+        signal: AbortSignal.timeout(18000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query, fields, limit: 100, page, scope: "ALL" }),
@@ -113,12 +117,19 @@ async function search(query: string, fields: string[], max: number): Promise<any
   return out.slice(0, max);
 }
 
-function toTender(n: any, kind: Tender["kind"]): Tender {
+export function toTender(n: any, kind: Tender["kind"]): Tender {
   const id = n["publication-number"];
-  const deadlines: string[] = n["deadline-receipt-tender-date-lot"] ?? [];
+  const dates: string[] = n["deadline-receipt-tender-date-lot"] ?? [];
+  const times: string[] = n["deadline-receipt-tender-time-lot"] ?? [];
+  const lots: string[] = n["identifier-lot"] ?? [];
+  // Při neúplných paralelních polích nepřiřazujeme čas ani číslo části odhadem.
+  const deadlines = dates.flatMap((s, i) => {
+    const d = cutoff(s, times.length === dates.length ? times[i] : undefined, lots.length === dates.length ? lots[i] : undefined);
+    return d ? [d] : [];
+  });
   const value = Number(n["estimated-value-proc"]);
   const country = (n["buyer-country"] ?? []).includes("SVK") ? "SK" : "CZ";
-  return {
+  return current<Tender>({
     id: `ted-${id}`,
     source: "TED",
     country,
@@ -127,13 +138,13 @@ function toTender(n: any, kind: Tender["kind"]): Tender {
     title: pickLang(n["title-proc"]) || pickLang(n["notice-title"]),
     buyer: pickLang(n["buyer-name"]),
     published: (n["publication-date"] ?? "").slice(0, 10) || null,
-    deadline: deadlines.length ? [...deadlines].sort()[0].slice(0, 10) : null,
+    deadline: null, deadlines,
     value: Number.isFinite(value) && value > 0 ? value : null,
     currency: n["estimated-value-cur-proc"] ?? null,
     cpv: Array.from(new Set<string>(n["classification-cpv"] ?? [])),
     description: (pickLang(n["description-proc"]) || pickLang(n["description-lot"])).slice(0, 1500),
     url: noticeUrl(id),
-  };
+  });
 }
 
 const base = (days: number, countries: Country[] = ["CZE"]) => [
@@ -148,30 +159,48 @@ const cpvPart = (cpv: string[]) => (cpv.length ? [`classification-cpv IN (${cpv.
 const FT_SKIP = new Set(["formulář", "databáze", "digitalizace", "zranitelnost", "portál"]);
 export const tedPhrases = (keywords: string[]) =>
   [...new Set(keywords.map((k) => k.trim().replace(/["()\\]/g, "")))]
-    .filter((k) => (k.includes(" ") || k.length >= 7) && !FT_SKIP.has(k.toLowerCase()))
-    .slice(0, 40);
+    .filter((k) => (k.includes(" ") || k.length >= 7) && !FT_SKIP.has(k.toLowerCase()));
 function cpvOrText(cpv: string[], keywords: string[] = []) {
   const ft = tedPhrases(keywords).map((k) => `FT~("${k}")`);
   if (!cpv.length) return ft.length ? [`(${ft.join(" OR ")})`] : [];
   return [`(${[`classification-cpv IN (${cpv.join(" ")})`, ...ft].join(" OR ")})`];
 }
 
-/** Otevřené výzvy k podání nabídek. */
-export async function fetchTedOpen(opts: { cpv: string[]; keywords?: string[]; days: number; countries?: Country[] }): Promise<Tender[]> {
-  const query = [
-    ...base(opts.days, opts.countries),
-    "notice-type IN (cn-standard cn-social cn-desg pin-cfc-standard pin-cfc-social)",
-    ...cpvOrText(opts.cpv, opts.keywords),
-  ].join(" AND ");
-  return (await search(query, TENDER_FIELDS, 500)).map((n) => toTender(n, "open"));
+export async function searchBatches(
+  opts: { cpv: string[]; keywords?: string[]; days: number; countries?: Country[] },
+  kind: Tender["kind"],
+) {
+  const phrases = tedPhrases(opts.keywords ?? []);
+  const filter = kind === "open" ? "notice-type IN (cn-standard cn-social cn-desg pin-cfc-standard pin-cfc-social)"
+    : '(notice-type IN (pin-only pin-buyer) OR FT~("tržní konzultace") OR FT~("tržních konzultací") OR FT~("prípravné trhové konzultácie"))';
+  const collected = new Map<string,Tender>();
+  const limit = kind === "open" ? 500 : 300;
+  let completed = 0, succeeded = 0, truncated = false;
+  const errors: string[] = [];
+  for (let i=0; i < Math.max(1, phrases.length); i+=40) {
+    const part = phrases.slice(i,i+40);
+    const query = [...base(opts.days, opts.countries), filter, ...cpvOrText(i === 0 ? opts.cpv : [], part)].join(" AND ");
+    try {
+      const rows = await search(query, TENDER_FIELDS, limit);
+      for (const n of rows) {
+        const t = toTender(n, kind);
+        if (!collected.has(t.id)) collected.set(t.id, t);
+      }
+      completed += part.length;
+      succeeded++;
+      if (rows.length === limit) truncated = true;
+    } catch (e) {
+      errors.push(String(e instanceof Error ? e.message : e).slice(0,100));
+    }
+  }
+  const note = [errors.length ? "prohledáno " + completed + " z " + phrases.length + " frází, chyba dávky: " + errors[0] : "",
+    truncated ? "dosažen limit " + limit + " oznámení v dávce" : ""].filter(Boolean).join(" · ");
+  if (!succeeded) throw new Error(note);
+  return Object.assign([...collected.values()], { partial: note || undefined });
 }
 
-/** Připravované zakázky: předběžná oznámení (PIN) a předběžné tržní konzultace. */
-export async function fetchTedUpcoming(opts: { cpv: string[]; keywords?: string[]; days: number; countries?: Country[] }): Promise<Tender[]> {
-  const early = `(notice-type IN (pin-only pin-buyer) OR FT~("tržní konzultace") OR FT~("tržních konzultací") OR FT~("prípravné trhové konzultácie"))`;
-  const query = [...base(opts.days, opts.countries), early, ...cpvOrText(opts.cpv, opts.keywords)].join(" AND ");
-  return (await search(query, TENDER_FIELDS, 300)).map((n) => toTender(n, "upcoming"));
-}
+export const fetchTedOpen = (opts: Parameters<typeof searchBatches>[0]) => searchBatches(opts, "open");
+export const fetchTedUpcoming = (opts: Parameters<typeof searchBatches>[0]) => searchBatches(opts, "upcoming");
 
 /** Výsledky zadávacích řízení – kdo a za kolik vyhrál. */
 export async function fetchTedAwards(opts: { cpv: string[]; keywords: string[]; days: number; countries?: Country[] }): Promise<Award[]> {

@@ -10,8 +10,15 @@ export function changesFromProfily(tenders: ScoredTender[]) {
     const f = fresh.get(t.id);
     if (!f) continue;
     // Chybějící údaj z profilu nesmí při přejmenování vymazat dříve známou lhůtu.
-    const now = { title: f.title || t.title, deadline: f.deadline || t.deadline };
+    const keepLots = t.deadlines?.some(d => d.lot);
+    const deadline = keepLots ? t.deadline : f.deadline || t.deadline;
+    const deadlines = keepLots ? t.deadlines : f.deadlines?.length ? f.deadlines : deadline === t.deadline ? t.deadlines : undefined;
+    const now = { title: f.title || t.title, deadline, deadlines };
     const changes = diff(t, now);
+    if (deadline === t.deadline && JSON.stringify(deadlines) !== JSON.stringify(t.deadlines)) {
+      const label = (ds: typeof deadlines) => ds?.map(d => [d.lot, d.date, d.time].filter(Boolean).join(" ")).join(", ") || deadline || "";
+      if (label(deadlines) !== label(t.deadlines)) changes.push({ field: "deadline", from: label(t.deadlines), to: label(deadlines), at: new Date().toISOString().slice(0,10) });
+    }
     if (changes.length) out.push({ tender: { ...t, ...now }, changes });
   }
   return out;

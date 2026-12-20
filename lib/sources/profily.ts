@@ -11,13 +11,14 @@ type Row = {
   buyer: string;
   published: string | null;
   deadline: string | null;
+  deadlines?: Tender["deadlines"];
   regime: string;
   cpv: string;
   description: string;
   url: string;
   detail?: string | boolean; // URL u Tender areny, příznak zpracování u Vhodného uveřejnění
 };
-type Data = { updated: string; profiles: number; ok: number; never?: number; stale?: number; inactive?: number; tenders: Row[] };
+type Data = { batchId?: string; startedAt?: string; finishedAt?: string; rssId?: string; rssUpdated?: string; rssPartial?: boolean; missingHosts?: [string,number][]; retryCount?: number; updated: string; profiles: number; ok: number; never?: number; stale?: number; inactive?: number; tenders: Row[] };
 
 const read = (name: string) => {
   try {
@@ -34,19 +35,24 @@ function load(): Data | null {
   const raw = read("profily.json");
   const vu = read("vhodne.json");
   if (!raw) return null;
-  const size = `${raw.length}/${vu.length}`;
+  const size = `${raw.length}/${vu.length}/${raw.slice(0,160)}/${vu.slice(0,160)}`;
   if (cache?.size === size) return cache.data;
   try {
     const data: Data = JSON.parse(raw);
-    if (vu) {
+    data.rssPartial = !vu;
+    if (vu) try {
       const known = new Set(data.tenders.map(key));
       // zakázky bez detailu (zadavatel, lhůta) bereme jen 35 dní od zveřejnění, pak už většinou nejdou podat
       const old = new Date(Date.now() - 35 * 86400_000).toISOString().slice(0, 10);
-      const extra = (JSON.parse(vu).tenders as Row[]).filter(
+      const feed = JSON.parse(vu);
+      data.rssId = feed.batchId ?? feed.updated;
+      data.rssUpdated = feed.updated;
+      data.rssPartial = feed.partial;
+      const extra = (feed.tenders as Row[]).filter(
         (t) => !known.has(key(t)) && (t.detail || (t.published ?? "") >= old),
       );
       data.tenders = [...data.tenders, ...extra];
-    }
+    } catch { data.rssPartial = true; }
     cache = { size, data };
     return data;
   } catch {
@@ -56,11 +62,11 @@ function load(): Data | null {
 
 export function profilyInfo() {
   const d = load();
-  return d ? { updated: d.updated, profiles: d.profiles, ok: d.ok, never: d.never ?? null, stale: d.stale ?? null, inactive: d.inactive ?? null, open: d.tenders.length, mode: (d as { mode?: string }).mode ?? null } : null;
+  return d ? { batchId: d.batchId ?? d.updated, rssId: d.rssId, rssUpdated: d.rssUpdated, rssPartial: d.rssPartial, startedAt: d.startedAt, finishedAt: d.finishedAt, missingHosts: d.missingHosts, retryCount: d.retryCount, updated: d.updated, profiles: d.profiles, ok: d.ok, never: d.never ?? null, stale: d.stale ?? null, inactive: d.inactive ?? null, open: d.tenders.length, mode: (d as { mode?: string }).mode ?? null } : null;
 }
 
 /** Aktuální podoba zakázek z profilů podle id – pro hlídání změn u sledovaných zakázek. */
-export function profilyById(ids: string[]): Map<string, { title: string; deadline: string | null; description: string }> {
+export function profilyById(ids: string[]): Map<string, Row> {
   const d = load();
   const want = new Set(ids);
   return new Map((d?.tenders ?? []).filter((t) => want.has(t.id)).map((t) => [t.id, t]));
@@ -88,6 +94,7 @@ const toTender = (t: Row): Tender => ({
   buyer: t.buyer,
   published: t.published,
   deadline: t.deadline,
+  deadlines: t.deadlines,
   value: null,
   currency: null,
   cpv: t.cpv && t.cpv !== "00000000" ? [t.cpv] : [],
