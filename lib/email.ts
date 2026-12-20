@@ -1,12 +1,23 @@
+import type { AlertGroup } from "./alerts";
 import type { SignedContract } from "./contracts";
 import type { Award, Change, ScoredTender } from "./types";
 import { currentUser } from "./users";
 
 const FIELD: Record<Change["field"], string> = { deadline: "lhůta", title: "název", value: "hodnota", description: "popis" };
 
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+
+// Ve starších uložených záznamech z Vhodného uveřejnění může místo odkazu zůstat true.
+// Samotný název je lepší než ztráta celého přehledu.
+export function tenderLink(t: { title: string; url: unknown }) {
+  const title = esc(t.title);
+  if (typeof t.url !== "string" || !/^https?:\/\//i.test(t.url) || !URL.canParse(t.url)) return `<b>${title}</b>`;
+  return `<a href="${esc(t.url)}" style="font-weight:600;color:#16181d">${title}</a>`;
+}
+
 // E-mail přes Resend (free tier 3 000 e-mailů/měsíc). Bez vlastní domény lze posílat jen na e-mail účtu Resend.
 export async function sendAlert(
-  groups: { profile: string; tenders: ScoredTender[] }[],
+  groups: AlertGroup[],
   appUrl: string,
   extra: {
     changed: { tender: ScoredTender; changes: Change[] }[];
@@ -17,7 +28,6 @@ export async function sendAlert(
     morning?: { tender: ScoredTender; verdict: string; reason: string }[];
   } = { changed: [], deadlines: [] },
 ) {
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
   const money = (t: ScoredTender) => (t.value ? `${Math.round(t.value).toLocaleString("cs-CZ")} ${t.currency ?? ""}` : "hodnota neuvedena");
   const count = groups.reduce((n, g) => n + g.tenders.length, 0);
 
@@ -26,7 +36,7 @@ export async function sendAlert(
   const deadlinesHtml = extra.deadlines.length
     ? `<h3 style="margin:20px 0 8px;color:#e5484d">Blíží se lhůta</h3>${extra.deadlines
         .map(
-          (t) => `<div style="${box}"><a href="${esc(t.url)}" style="font-weight:600;color:#16181d">${esc(t.title)}</a>
+          (t) => `<div style="${box}">${tenderLink(t)}
 <div style="color:#666;font-size:13px">${esc(t.buyer)} · lhůta ${t.deadline} (za ${daysLeft(t.deadline!)} dní)</div></div>`,
         )
         .join("")}`
@@ -34,7 +44,7 @@ export async function sendAlert(
   const changesHtml = extra.changed.length
     ? `<h3 style="margin:20px 0 8px">Změny u sledovaných zakázek</h3>${extra.changed
         .map(
-          (c) => `<div style="${box}"><a href="${esc(c.tender.url)}" style="font-weight:600;color:#16181d">${esc(c.tender.title)}</a>
+          (c) => `<div style="${box}">${tenderLink(c.tender)}
 ${c.changes.map((ch) => `<div style="font-size:14px">${FIELD[ch.field]}: <s>${esc(ch.from || "–")}</s> → <b>${esc(ch.to)}</b></div>`).join("")}</div>`,
         )
         .join("")}`
@@ -44,7 +54,7 @@ ${c.changes.map((ch) => `<div style="font-size:14px">${FIELD[ch.field]}: <s>${es
     ? `<h3 style="margin:20px 0 8px">Od sledovaných zadavatelů</h3>${buyers
         .flatMap((g) =>
           g.tenders.map(
-            (t) => `<div style="${box}"><a href="${esc(t.url)}" style="font-weight:600;color:#16181d">${esc(t.title)}</a>
+            (t) => `<div style="${box}">${tenderLink(t)}
 <div style="color:#666;font-size:13px">${esc(g.buyer)} · ${money(t)} · lhůta ${t.deadline ?? "?"}</div></div>`,
           ),
         )
@@ -74,7 +84,7 @@ ${c.changes.map((ch) => `<div style="font-size:14px">${FIELD[ch.field]}: <s>${es
         .join("")}`
     : "";
   const parts = [
-    count ? `${count} nových zakázek` : "",
+    count ? `${count} ${count === 1 ? "nová zakázka" : count < 5 ? "nové zakázky" : "nových zakázek"}` : "",
     extra.deadlines.length ? `${extra.deadlines.length}× blížící se lhůta` : "",
     extra.changed.length ? `${extra.changed.length}× změna` : "",
     buyers.length ? `${buyers.reduce((n, g) => n + g.tenders.length, 0)}× od sledovaných zadavatelů` : "",
@@ -94,8 +104,9 @@ ${g.tenders
     (t) => `<div style="border:1px solid #e5e7eb;border-radius:10px;padding:10px 12px;margin-bottom:8px">
 <b style="background:${t.score >= 75 ? "#0f9d58" : "#e8a400"};color:#fff;border-radius:6px;padding:1px 7px">${t.score}</b>
 ${t.kind === "upcoming" ? '<span style="color:#1f5eff"> připravovaná</span>' : ""}
-<a href="${esc(t.url)}" style="font-weight:600;color:#16181d"> ${esc(t.title)}</a>
+${tenderLink(t)}
 <div style="color:#666;font-size:13px">${esc(t.buyer)} · ${money(t)} · lhůta ${t.deadline ?? "?"}</div>
+${t.also?.length ? `<div>Také v hlídání: ${esc(t.also.join(", "))}</div>` : ""}
 <div style="font-size:14px;margin-top:4px">${esc(t.reason)}</div>${
       verdicts.has(t.id)
         ? `<div style="font-size:14px;margin-top:6px;padding:6px 8px;background:#f1f5ff;border-radius:6px"><b>AI rozbor: ${VERDICT[verdicts.get(t.id)!.verdict] ?? ""}</b> – ${esc(verdicts.get(t.id)!.reason)}</div>`
@@ -134,7 +145,6 @@ export type Weekly = {
 
 /** Pondělní přehled týdne: rozpracované zakázky, lhůty na 14 dní, výsledky, sledovaní, útrata. */
 export async function sendWeekly(w: Weekly, appUrl: string) {
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
   const tile = (v: string | number, l: string) =>
     `<td style="padding:10px 12px;border:1px solid #e5e7eb;border-radius:10px"><div style="font-size:22px;font-weight:800">${v}</div><div style="color:#666;font-size:13px">${l}</div></td>`;
   const decided = w.counts.won + w.counts.lost;
@@ -152,7 +162,7 @@ ${
     ? w.deadlines
         .map(
           (t) =>
-            `<div style="border:1px solid #e5e7eb;border-radius:10px;padding:10px 12px;margin-bottom:8px"><a href="${esc(t.url)}" style="font-weight:600;color:#16181d">${esc(t.title)}</a><div style="color:#666;font-size:13px">${esc(t.buyer)} · lhůta ${t.deadline}</div></div>`,
+            `<div style="border:1px solid #e5e7eb;border-radius:10px;padding:10px 12px;margin-bottom:8px">${tenderLink(t)}<div style="color:#666;font-size:13px">${esc(t.buyer)} · lhůta ${t.deadline}</div></div>`,
         )
         .join("")
     : '<p style="color:#666">Žádné.</p>'
@@ -171,6 +181,5 @@ ${w.spend !== null ? `<p style="color:#666;font-size:13px;margin-top:20px">Útra
 
 /** Krátký textový e-mail (bezpečnostní upozornění). */
 export async function sendPlain(subject: string, text: string) {
-  const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
   await send(subject, `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:560px"><h2 style="margin:0 0 8px">${esc(subject)}</h2><p>${esc(text)}</p><p style="color:#666;font-size:13px">Pokud jsi to nebyl ty, změň heslo a v Nastavení → Zabezpečení odhlas ostatní zařízení.</p></div>`);
 }

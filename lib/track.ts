@@ -9,8 +9,8 @@ export function changesFromProfily(tenders: ScoredTender[]) {
   for (const t of tenders) {
     const f = fresh.get(t.id);
     if (!f) continue;
-    // u profilů je v popisu i druh řízení, jako při hledání
-    const now = { title: f.title, deadline: f.deadline };
+    // Chybějící údaj z profilu nesmí při přejmenování vymazat dříve známou lhůtu.
+    const now = { title: f.title || t.title, deadline: f.deadline || t.deadline };
     const changes = diff(t, now);
     if (changes.length) out.push({ tender: { ...t, ...now }, changes });
   }

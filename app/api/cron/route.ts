@@ -1,3 +1,4 @@
+import { groupAlerts, type AlertGroup } from "@/lib/alerts";
 import { sendAlert, sendWeekly } from "@/lib/email";
 import { assessTender } from "@/lib/assess";
 import { getCompany, getReferences } from "@/lib/company";
@@ -47,7 +48,7 @@ async function runFor(req: Request, started: number): Promise<string[]> {
   // odešlo, si pamatujeme (filterUnseen), a AI skóre se berou z paměti – delší okno nestojí nic navíc.
   // Bez databáze jen poslední den.
   const days = redis ? 30 : 1;
-  const groups: { profile: string; tenders: ScoredTender[] }[] = [];
+  const matches: AlertGroup[] = [];
   const log: string[] = [];
   const partial = new Set<string>(); // zdroje, které ráno vrátily jen část nebo selhaly
 
@@ -72,16 +73,14 @@ async function runFor(req: Request, started: number): Promise<string[]> {
             (good.length > tenders.length ? `, ${good.length - tenders.length} už dřív posláno` : "") +
             (noAi ? ` – ${noAi}` : ""),
         );
-        if (tenders.length) {
-          const g = groups.find((x) => x.profile === p.name);
-          if (g) g.tenders.push(...tenders);
-          else groups.push({ profile: p.name, tenders });
-        }
+        if (tenders.length) matches.push({ profile: p.name, tenders });
       } catch (e: any) {
         log.push(`${p.name}/${mode}: chyba ${e.message}`);
       }
     }
   }
+
+  const groups = groupAlerts(matches);
 
   // sledované zakázky: změny podle dnešních dat z profilů a blížící se lhůty (jen s databází)
   const changed: { tender: ScoredTender; changes: Change[] }[] = [];
@@ -90,13 +89,17 @@ async function runFor(req: Request, started: number): Promise<string[]> {
   if (redis) {
     const state = await getState();
     const statuses = (state.db ? state.statuses : {}) as Record<string, Status>;
-    const active = (await getMarkedTenders()).filter((t) => ["maybe", "bid", "sent"].includes(statuses[t.id]));
+    const marked = (await getMarkedTenders()).filter((t) => ["maybe", "bid", "sent"].includes(statuses[t.id]));
     const kept = await getKept();
-    for (const f of changesFromProfily(active)) {
+    const updated = new Map<string, ScoredTender>();
+    for (const f of changesFromProfily(marked)) {
+      updated.set(f.tender.id, f.tender);
       changed.push(f);
       await setStatus(f.tender, statuses[f.tender.id]);
       await setKept("changes", f.tender.id, [...(kept?.changes[f.tender.id] ?? []), ...f.changes]);
     }
+    // Lhůty, dotazy i push musí už v tomto běhu vycházet z nové verze.
+    const active = marked.map((t) => updated.get(t.id) ?? t);
     const day = (n: number) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
     deadlines.push(
       ...active
@@ -256,6 +259,7 @@ async function runFor(req: Request, started: number): Promise<string[]> {
     }
   }
 
+  let accepted = false;
   if (groups.length || changed.length || deadlines.length || buyerNews.length || competitorNews.length || contractNews.length) {
     const appUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
       ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
@@ -269,13 +273,20 @@ async function runFor(req: Request, started: number): Promise<string[]> {
         contracts: contractNews,
         morning,
       });
-      await markSeen([
-        ...[...groups, ...buyerNews].flatMap((g) => g.tenders.map((t) => t.id)),
-        ...competitorNews.flatMap((c) => c.awards.map((a) => `c:${a.id}`)),
-      ]);
-      log.push("e-mail odeslán");
+      accepted = true;
+      log.push("Resend přijal e-mail");
     } catch (e: any) {
       log.push(`e-mail selhal: ${e.message}`);
+    }
+    if (accepted) {
+      try {
+        await markSeen([
+          ...[...groups, ...buyerNews].flatMap((g) => g.tenders.map((t) => t.id)),
+          ...competitorNews.flatMap((c) => c.awards.map((a) => `c:${a.id}`)),
+        ]);
+      } catch {
+        log.push("Chyba ukládání odeslaných položek – při dalším běhu se mohou opakovat.");
+      }
     }
   } else log.push("nic nového – e-mail se neposílal");
   // Co se ráno stalo, ať to appka ukáže v Nastavení: řádky běhu, které zakázky šly do e-mailu a které zdroje
@@ -284,7 +295,7 @@ async function runFor(req: Request, started: number): Promise<string[]> {
     const entry = {
       at: new Date().toISOString(),
       log: log.slice(-16),
-      sent: groups.flatMap((g) => g.tenders.map((t) => ({ title: t.title.slice(0, 140), score: t.score, profile: g.profile }))).slice(0, 40),
+      sent: (accepted ? groups : []).flatMap((g) => g.tenders.map((t) => ({ title: t.title.slice(0, 140), score: t.score, profile: g.profile }))).slice(0, 40),
       partial: [...partial].slice(0, 12),
     };
     try {

@@ -15,7 +15,7 @@ type Row = {
   cpv: string;
   description: string;
   url: string;
-  detail?: string; // přímý odkaz na zakázku, když ho známe (jinak se počítá níž, nebo zbývá adresa profilu)
+  detail?: string | boolean; // URL u Tender areny, příznak zpracování u Vhodného uveřejnění
 };
 type Data = { updated: string; profiles: number; ok: number; never?: number; stale?: number; inactive?: number; tenders: Row[] };
 
@@ -42,7 +42,7 @@ function load(): Data | null {
       const known = new Set(data.tenders.map(key));
       // zakázky bez detailu (zadavatel, lhůta) bereme jen 35 dní od zveřejnění, pak už většinou nejdou podat
       const old = new Date(Date.now() - 35 * 86400_000).toISOString().slice(0, 10);
-      const extra = (JSON.parse(vu).tenders as (Row & { detail?: boolean })[]).filter(
+      const extra = (JSON.parse(vu).tenders as Row[]).filter(
         (t) => !known.has(key(t)) && (t.detail || (t.published ?? "") >= old),
       );
       data.tenders = [...data.tenders, ...extra];
@@ -69,8 +69,8 @@ export function profilyById(ids: string[]): Map<string, { title: string; deadlin
 // Profil v XML neuvádí adresu zakázky, jen její id. U E-ZAKu (kraje, města, univerzity – „VZ-855“) z něj jde
 // adresa složit: contract_display_855.html vedle profilu. Tender arena má adresu z rychlého seznamu (sběr ji
 // uloží do detail). Jinde zůstává adresa profilu zadavatele.
-export function detailUrl(t: Row): string {
-  if (t.detail) return t.detail;
+export function detailUrl(t: Pick<Row, "id" | "detail" | "url">): string {
+  if (typeof t.detail === "string" && t.detail) return t.detail;
   const m = t.id.match(/#VZ-(\d+)$/);
   if (m && /^https?:\/\//.test(t.url)) {
     try {
