@@ -1,3 +1,4 @@
+import { pragueDay } from "../deadlines";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Award } from "../types";
@@ -13,7 +14,8 @@ function load(): Data | null {
   try {
     const raw = readFileSync(path.join(process.cwd(), "data/isvz-vysledky.json"), "utf8");
     if (!cache || cache.size !== raw.length) cache = { size: raw.length, data: JSON.parse(raw) };
-    return cache.data;
+    const today = pragueDay();
+    return { ...cache.data, awards: cache.data.awards.filter(r => !r.published || r.published <= today) };
   } catch {
     return null;
   }

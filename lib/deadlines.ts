@@ -13,7 +13,7 @@ export function cutoff(date?: string | null, time?: string, lot?: string): Cutof
 }
 
 export function instant(d: Cutoff): number | null {
-  if (!d.time) return null;
+  if (!d.time || !cutoff(d.date, d.time)?.time) return null;
   const iso = d.date + "T" + d.time;
   if (/(Z|[+-]\d\d:\d\d)$/.test(d.time)) return Date.parse(iso);
   // NEN a české profily uvádějí místní čas. Zohledníme zimní i letní čas v Praze.
@@ -22,7 +22,8 @@ export function instant(d: Cutoff): number | null {
     .formatToParts(wall).find(p => p.type === "timeZoneName")?.value.slice(3);
   return Date.parse(iso + offset);
 }
-export const cutoffText = (d: Cutoff) => [d.lot, d.date.split("-").reverse().join(". "), d.time].filter(Boolean).join(" · ");
+export const clockText = (time?: string) => time?.replace(/^(\d\d:\d\d):00/, "$1").replace(/Z$/, " UTC").replace(/([+-]\d\d:\d\d)$/, " UTC$1");
+export const cutoffText = (d: Cutoff) => [d.lot, d.date.split("-").reverse().join(". "), clockText(d.time)].filter(Boolean).join(" · ");
 export function schedule(t: Schedule): Cutoff[] {
   return t.deadlines?.length ? t.deadlines : t.deadline ? [{ date: t.deadline }] : [];
 }

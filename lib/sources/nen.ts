@@ -114,7 +114,7 @@ export function nenNote(s: { terms: number; asked: number; failed: number; pages
 
 export async function fetchNen(opts: { keywords: string[]; budgetMs?: number }): Promise<Tender[] & Partial> {
   const now = new Date();
-  const today = now.toISOString().slice(0, 10);
+  const today = now.toLocaleDateString("sv-SE", {timeZone:"Europe/Prague"});
   const stopAt = Date.now() + (opts.budgetMs ?? 150_000);
   const seen = new Map<string, Tender>();
 

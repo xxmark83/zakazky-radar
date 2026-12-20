@@ -1,3 +1,5 @@
+import { review } from "@/lib/decision";
+import { profileKey } from "@/lib/profile-key";
 import { groupAlerts, type AlertGroup } from "@/lib/alerts";
 import { oncePerAccount, snapshot, type Snapshot } from "@/lib/batches";
 import { current, future, cutoffText } from "@/lib/deadlines";
@@ -23,7 +25,7 @@ export async function GET(req: Request) {
   if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
     return new Response("Unauthorized", { status: 401 });
   }
-  // každý uživatel má svá hlídání, sledované, upozornění i e-mail – projdeme je po jednom
+  // každý uživatel má svá hlídání, sledované, upozornění i e-mail – spouštíme je odděleně
   const list = users().length ? users() : [await currentUser()];
   const url = new URL(req.url);
   const extra = url.pathname !== "/api/cron";
@@ -73,12 +75,14 @@ async function runFor(req: Request, started: number, extra: boolean, batch: Snap
   const partial = new Set<string>(); // zdroje, které ráno vrátily jen část nebo selhaly
 
   for (const p of profiles) {
+    const auditRows: ScoredTender[] = [];
     for (const mode of (extra ? ["open"] as const : ["open", "upcoming"] as const)) {
       try {
         const minScore = p.minScore || defaultMin;
         // NEN naživo jen krátce, ať ranní běh stihne všechna hlídání (zakázky z NEN jsou i ve sběru profilů)
         const r = await runSearch({ ...p, mode, days, minScore, nenBudgetMs: 20_000 }, undefined, extra);
         // bez AI klíče mají zakázky skóre -1 – e-mailem posíláme jen ohodnocené
+        if (r.sample) auditRows.push(...r.sample.top,...r.sample.below);
         const good = r.results.filter((t) => t.score >= minScore);
         const fresh = await filterUnseen(good.map((t) => t.id));
         const tenders = good.filter((t) => fresh.has(t.id));
@@ -99,6 +103,9 @@ async function runFor(req: Request, started: number, extra: boolean, batch: Snap
         retry = true;
         log.push(`${p.name}/${mode}: chyba ${e.message}`);
       }
+    }
+    if (redis && !extra && auditRows.length) {
+      await setKept("samples", "watch-" + profileKey(p.profile), review(p.name, auditRows, p.minScore || defaultMin)).catch(() => log.push("Nelze uložit vzorek hlídání"));
     }
   }
 
@@ -226,7 +233,9 @@ async function runFor(req: Request, started: number, extra: boolean, batch: Snap
       const k = await userKey("morningTips");
       const previous = await redis.get<ScoredTender[]>(k) ?? [];
       const next = new Map<string, ScoredTender>();
-      for (const t of [...groups.flatMap(g => g.tenders), ...previous]) if (!next.has(t.id)) next.set(t.id, t);
+      const watchAt = new Date().toISOString();
+      const latest = groups.flatMap(g => g.tenders).sort((a,b)=>b.score-a.score).map(t=>({...t,watchAt}));
+      for (const t of [...latest, ...previous]) if (!next.has(t.id)) next.set(t.id, t);
       await redis.set(k, [...next.values()].slice(0,50), { ex: 7 * 86400 });
     }
     if (count)
@@ -272,14 +281,16 @@ async function runFor(req: Request, started: number, extra: boolean, batch: Snap
       const kept = await getKept();
       const count = (st: Status) => Object.values(statuses).filter((x) => x === st).length;
       const in14 = new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10);
-      const today = new Date().toISOString().slice(0, 10);
       const week = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10);
       const byId = new Map(marked.map((t) => [t.id, t]));
       await sendWeekly(
         {
           counts: { maybe: count("maybe"), bid: count("bid"), sent: count("sent"), won: count("won"), lost: count("lost") },
           deadlines: marked
-            .filter((t) => ["maybe", "bid"].includes(statuses[t.id]) && t.deadline && t.deadline >= today && t.deadline <= in14)
+            .filter((t) => ["maybe", "bid"].includes(statuses[t.id]))
+            .map(t => ({...t, deadlines:future(t).filter(d=>d.date<=in14)}))
+            .filter(t=>t.deadlines.length)
+            .map(t=>({...t,deadline:t.deadlines[0].date}))
             .sort((a, b) => a.deadline!.localeCompare(b.deadline!)),
           results: Object.entries((kept?.results ?? {}) as Record<string, Outcome>)
             .filter(([, r]) => r.date >= week)
@@ -288,7 +299,7 @@ async function runFor(req: Request, started: number, extra: boolean, batch: Snap
           competitorWins: (await competitorWins(await getCompetitors(), 7)).reduce((n, c) => n + c.awards.length, 0),
           spend: await getSpend(),
         },
-        appUrlEarly,
+        appUrlEarly, "weekly-" + sendKey,
       );
       log.push("týdenní přehled odeslán");
     } catch (e: any) {
@@ -330,7 +341,7 @@ async function runFor(req: Request, started: number, extra: boolean, batch: Snap
     }
   } else log.push("nic nového – e-mail se neposílal");
   // Co se ráno stalo, ať to appka ukáže v Nastavení: řádky běhu, které zakázky šly do e-mailu a které zdroje
-  // byly neúplné. Posledních 14 běhů zůstává, aby šlo zpětně dohledat, proč zakázka přišla nebo nepřišla.
+  // byly neúplné. Historie za 14 dní zůstává, aby šlo zpětně dohledat, proč zakázka přišla nebo nepřišla.
   if (redis) {
     const entry = {
       at: new Date().toISOString(),

@@ -53,7 +53,7 @@ export function datasets(): Dataset[] {
       id: "profily",
       name: "Profily zadavatelů",
       what: "E-ZAK, Tender arena, eGORDION, PROEBIZ a další",
-      count: `${fmt(p.ok)} z ${fmt(p.profiles)} profilů prošlo, ${fmt(p.open)} otevřených zakázek`,
+      count: `${fmt(p.ok)} z ${fmt(p.profiles)} profilů prošlo, ${fmt(p.open)} záznamů včetně RSS`,
       updated: p.updated,
       where: "GitHub každou noc (asi 23:17)",
       next: nextDaily(22, 17),

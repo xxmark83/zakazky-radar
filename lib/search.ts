@@ -1,3 +1,4 @@
+import { review, type Review } from "./decision";
 import { current, isOpen } from "./deadlines";
 import { fetchHlidac } from "./sources/hlidac";
 import { fetchNen } from "./sources/nen";
@@ -30,6 +31,7 @@ export type SearchResult = {
   warnings: string[];
   sources: SourceReport[]; // co který zdroj vrátil a jestli úplně
   results: ScoredTender[];
+  sample: Review;
 };
 
 // Úplnost zdroje: error = zdroj selhal celý, partial = vrátil jen část (došel čas, selhala slova, stará data),
@@ -154,5 +156,6 @@ export async function runSearch(body: SearchRequest, onProgress?: (p: SearchProg
     warnings,
     sources: report,
     results,
+    sample: review(body.name, all, body.minScore ?? 0),
   };
 }

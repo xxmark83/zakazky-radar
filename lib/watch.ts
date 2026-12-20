@@ -1,3 +1,6 @@
+import { current, cutoff, isOpen } from "./deadlines";
+import { assignIds, canonFields, cluster } from "./dedupe";
+import { getCanon } from "./store";
 import { hlidacGet } from "./hlidac-api";
 import { isvzByWinner } from "./sources/isvz";
 import { profilyByBuyer } from "./sources/profily";
@@ -16,11 +19,11 @@ async function hlidacByIco(ico: string, since: string): Promise<Tender[]> {
   const q = new URLSearchParams({ ico, zverejnenoOd: since, strana: "1", razeni: "1" });
   const data = await hlidacGet(`https://api.hlidacstatu.cz/api/v2/vz/hledat?${q}`, 3 * 3600).catch(() => null);
   if (!data) return [];
-  const today = new Date().toISOString().slice(0, 10);
   const rows: any[] = data.results ?? [];
   return rows
     .map((r): Tender => {
       const s = r.souhrn ?? {};
+      const end = cutoff(s.lhutaDoruceni || s.lhutaPrihlaseni);
       return {
         id: `hs-${r.id}`,
         source: "Hlídač státu",
@@ -28,7 +31,8 @@ async function hlidacByIco(ico: string, since: string): Promise<Tender[]> {
         title: r.nazevVerejneZakazky ?? "(bez názvu)",
         buyer: s.nazevZadavatele ?? "",
         published: day(s.datumUverejneni),
-        deadline: day(s.lhutaDoruceni ?? s.lhutaPrihlaseni),
+        deadline: end?.date ?? null,
+        deadlines: end ? [end] : [],
         value: Number(s.predpokladanaHodnotaBezDPH) || null,
         currency: s.predpokladanaHodnotaBezDPH ? (s.mena ?? "CZK") : null,
         cpv: (s.cpvKody ?? []).filter((c: unknown) => typeof c === "string"),
@@ -36,7 +40,7 @@ async function hlidacByIco(ico: string, since: string): Promise<Tender[]> {
         url: `https://www.hlidacstatu.cz/verejnezakazky/zakazka/${r.id}`,
       };
     })
-    .filter((t) => t.deadline && t.deadline >= today); // jen ty, do kterých se dá ještě podat nabídka
+    .filter((t) => t.deadline && isOpen(t)); // jen ty, do kterých se dá ještě podat nabídka
 }
 
 /** Otevřené zakázky sledovaných zadavatelů, nejnovější první. Skóre -1 = AI je nehodnotila. */
@@ -47,15 +51,10 @@ export async function buyerTenders(buyers: WatchedBuyer[], profilesOnly = false)
     Promise.resolve(profilyByBuyer(buyers.map((b) => b.name))),
     ...(profilesOnly ? [] : buyers).filter((b) => b.ico).map((b) => hlidacByIco(b.ico!, since).catch(() => [])),
   ]);
-  const seen = new Set<string>();
-  return lists
-    .flat()
-    .filter((t) => {
-      const k = `${t.title.toLowerCase()}|${t.deadline}`;
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    })
+  const clusters = cluster(lists.flat().filter(t=>isOpen(t)).map(t=>current(t)));
+  const known = await getCanon([...new Set(clusters.flat().flatMap(canonFields))]).catch(() => ({}));
+  const { tenders } = assignIds(clusters, known);
+  return tenders
     .sort((a, b) => (b.published ?? "").localeCompare(a.published ?? ""))
     .map((t) => ({ ...t, score: -1, reason: "", product: "" }));
 }

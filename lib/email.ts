@@ -149,7 +149,7 @@ export type Weekly = {
 };
 
 /** Pondělní přehled týdne: rozpracované zakázky, lhůty na 14 dní, výsledky, sledovaní, útrata. */
-export async function sendWeekly(w: Weekly, appUrl: string) {
+export async function sendWeekly(w: Weekly, appUrl: string, key?: string) {
   const tile = (v: string | number, l: string) =>
     `<td style="padding:10px 12px;border:1px solid #e5e7eb;border-radius:10px"><div style="font-size:22px;font-weight:800">${v}</div><div style="color:#666;font-size:13px">${l}</div></td>`;
   const decided = w.counts.won + w.counts.lost;
@@ -181,7 +181,7 @@ ${
 }
 ${w.spend !== null ? `<p style="color:#666;font-size:13px;margin-top:20px">Útrata za AI tento měsíc: ${w.spend.toFixed(2)} $</p>` : ""}
 </div>`;
-  await send("Zakázky radar: týden v zakázkách", html);
+  await send("Zakázky radar: týden v zakázkách", html, key);
 }
 
 /** Krátký textový e-mail (bezpečnostní upozornění). */

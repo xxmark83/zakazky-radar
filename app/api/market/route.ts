@@ -1,3 +1,5 @@
+import { marketSummary } from "@/lib/decision";
+import { pragueDay } from "@/lib/deadlines";
 import { parseCpv, splitList } from "@/lib/search";
 import { isvzAwards, isvzInfo, mergeAwards } from "@/lib/sources/isvz";
 import { smlouvyAwards, smlouvyInfo } from "@/lib/sources/smlouvy";
@@ -17,11 +19,9 @@ export async function POST(req: Request) {
     const region = typeof body.region === "string" && body.region ? body.region : undefined;
     const ted = region ? [] : await fetchTedAwards({ cpv, keywords, days, countries: body.slovakia ? ["CZE", "SVK"] : ["CZE"] });
     // Registr smluv nemá CPV – bere se jen při hledání podle klíčových slov
-    const awards = mergeAwards(isvzAwards({ cpv, keywords, days, region }), ted, region ? [] : smlouvyAwards({ keywords, days }));
-    const withOffers = awards.filter((a) => typeof a.offers === "number" && a.offers > 0);
-
-    const czk = awards.filter((a) => a.value && a.currency === "CZK").map((a) => a.value!).sort((a, b) => a - b);
-    const q = (p: number) => (czk.length ? czk[Math.min(czk.length - 1, Math.floor(p * czk.length))] : null);
+    const today = pragueDay();
+    const awards = mergeAwards(isvzAwards({ cpv, keywords, days, region }), ted, region ? [] : smlouvyAwards({ keywords, days })).filter(a => !a.published || a.published <= today);
+    const sample = marketSummary(awards);
 
     const winners = new Map<string, { name: string; wins: number; total: number; priced: number }>();
     for (const a of awards) {
@@ -38,17 +38,9 @@ export async function POST(req: Request) {
     }
 
     return Response.json({
-      count: awards.length,
       isvz: isvzInfo(),
       smlouvy: smlouvyInfo(),
-      offers: withOffers.length
-        ? {
-            avg: withOffers.reduce((s, a) => s + a.offers!, 0) / withOffers.length,
-            single: withOffers.filter((a) => a.offers === 1).length / withOffers.length,
-            count: withOffers.length,
-          }
-        : null,
-      prices: { count: czk.length, p25: q(0.25), median: q(0.5), p75: q(0.75), min: czk[0] ?? null, max: czk.at(-1) ?? null },
+      ...sample,
       topWinners: [...winners.values()]
         .sort((a, b) => b.wins - a.wins || b.total - a.total)
         .slice(0, 15)

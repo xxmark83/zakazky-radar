@@ -18,7 +18,7 @@ type Row = {
   url: string;
   detail?: string | boolean; // URL u Tender areny, příznak zpracování u Vhodného uveřejnění
 };
-type Data = { batchId?: string; startedAt?: string; finishedAt?: string; rssId?: string; rssUpdated?: string; rssPartial?: boolean; missingHosts?: [string,number][]; retryCount?: number; updated: string; profiles: number; ok: number; never?: number; stale?: number; inactive?: number; tenders: Row[] };
+type Data = { batchId?: string; startedAt?: string; finishedAt?: string; rssId?: string; rssStartedAt?: string; rssFinishedAt?: string; rssUpdated?: string; rssPartial?: boolean; missingHosts?: [string,number][]; retryCount?: number; updated: string; profiles: number; ok: number; never?: number; stale?: number; inactive?: number; tenders: Row[] };
 
 const read = (name: string) => {
   try {
@@ -47,6 +47,8 @@ function load(): Data | null {
       const feed = JSON.parse(vu);
       data.rssId = feed.batchId ?? feed.updated;
       data.rssUpdated = feed.updated;
+      data.rssStartedAt = feed.startedAt;
+      data.rssFinishedAt = feed.finishedAt;
       data.rssPartial = feed.partial;
       const extra = (feed.tenders as Row[]).filter(
         (t) => !known.has(key(t)) && (t.detail || (t.published ?? "") >= old),
@@ -62,7 +64,7 @@ function load(): Data | null {
 
 export function profilyInfo() {
   const d = load();
-  return d ? { batchId: d.batchId ?? d.updated, rssId: d.rssId, rssUpdated: d.rssUpdated, rssPartial: d.rssPartial, startedAt: d.startedAt, finishedAt: d.finishedAt, missingHosts: d.missingHosts, retryCount: d.retryCount, updated: d.updated, profiles: d.profiles, ok: d.ok, never: d.never ?? null, stale: d.stale ?? null, inactive: d.inactive ?? null, open: d.tenders.length, mode: (d as { mode?: string }).mode ?? null } : null;
+  return d ? { batchId: d.batchId ?? d.updated, rssId: d.rssId, rssUpdated: d.rssUpdated, rssStartedAt: d.rssStartedAt, rssFinishedAt: d.rssFinishedAt, rssPartial: d.rssPartial, startedAt: d.startedAt, finishedAt: d.finishedAt, missingHosts: d.missingHosts, retryCount: d.retryCount, updated: d.updated, profiles: d.profiles, ok: d.ok, never: d.never ?? null, stale: d.stale ?? null, inactive: d.inactive ?? null, open: d.tenders.length, mode: (d as { mode?: string }).mode ?? null } : null;
 }
 
 /** Aktuální podoba zakázek z profilů podle id – pro hlídání změn u sledovaných zakázek. */

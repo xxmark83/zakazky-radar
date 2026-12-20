@@ -28,12 +28,14 @@ export function questionsDeadline(deadline: string | null, fromAnalysis?: string
  */
 export function winChance(o: {
   score: number; // 0–100, -1 = bez AI
+  sampleSize: number;
   offersAvg: number | null; // průměrný počet nabídek u podobných zakázek
   small: boolean;
   ownWins: number;
   ownDecided: number;
 }) {
-  const bidders = Math.max(1, o.offersAvg ?? 3);
+  if (!o.offersAvg || o.offersAvg < 1 || o.sampleSize < 10) return null;
+  const bidders = o.offersAvg;
   let p = 1 / bidders;
   const why: string[] = [`podobné zakázky mívají průměrně ${bidders.toFixed(1).replace(".", ",")} nabídky`];
   if (o.score >= 0) {

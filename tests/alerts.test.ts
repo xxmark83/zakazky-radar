@@ -70,3 +70,38 @@ test("posouzení se stejně jako rozbor uloží a načte pro správný účet", 
     assert.deepEqual((await getKept())?.assess, {});
   });
 });
+
+test("původní profil zůstane dohledatelný pod společným ID", async () => {
+  const { merge } = await import("../lib/dedupe");
+  const fromTed = { ...tip, source: "TED" as const, id: "ted-123", description: "Bohatší podklady" };
+  const joined = merge([fromTed,tip],fromTed.id);
+  assert.equal(joined.id,fromTed.id);
+  assert.equal(joined.profileId,tip.id);
+  assert.equal(merge([tip],fromTed.id).profileId,tip.id);
+});
+
+test("Resend může odmítnout přehled, opakování má stejný klíč a datum dat", async t => {
+  const { sendAlert } = await import("../lib/email");
+  process.env.RESEND_API_KEY = "test";
+  const user = { name:"test", owner:false, password:"", email:"test@example.invalid" };
+  const keys:string[] = [];
+  const messages:string[] = [];
+  t.mock.method(globalThis,"fetch",async (_url:string,init:RequestInit)=>{
+    keys.push(new Headers(init.headers).get("Idempotency-Key") ?? "");
+    messages.push(JSON.parse(String(init.body)).html);
+    return Response.json({}, {status:keys.length===1 ? 503 : 200});
+  });
+  const at="2026-12-19T13:00:00Z";
+  const batch={id:"test-1",availableAt:at,startedAt:null,finishedAt:at,rssStartedAt:null,rssFinishedAt:at,profiles:at,feed:at,partial:false};
+  const send = () => sendAlert([{profile:"CRM",tenders:[tip]}],"https://example.invalid",{
+    key:"test-retry",extra:true,batch,changed:[],deadlines:[],
+  });
+  await withUser(user,async()=>{
+    await assert.rejects(send,/Resend 503/);
+    await send();
+  });
+  assert.deepEqual(keys,["test-retry","test-retry"]);
+  assert.equal(messages[0],messages[1]);
+  assert.ok(messages[0].includes("Doplnění po sběru"));
+  assert.ok(messages[0].includes(at));
+});

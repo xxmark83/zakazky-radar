@@ -16,6 +16,7 @@ export async function snapshot() {
     availableAt = first ? at : await redis.get<string>(key);
   }
   return { id, availableAt, startedAt: p?.startedAt ?? null, finishedAt: p?.finishedAt ?? null,
+    rssStartedAt: p?.rssStartedAt ?? null, rssFinishedAt: p?.rssFinishedAt ?? null,
     profiles: p?.updated ?? null, feed: p?.rssUpdated ?? null, partial: !!p?.rssPartial };
 }
 export type Snapshot = Awaited<ReturnType<typeof snapshot>>;

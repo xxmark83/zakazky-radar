@@ -1,8 +1,9 @@
+import type { ScoredTender } from "@/lib/types";
 import { accessFor, allowedForm } from "@/lib/access";
 import { calendarKey } from "@/lib/session";
-import { currentUser, users } from "@/lib/users";
+import { currentUser, users, userKey } from "@/lib/users";
 import { profilyInfo } from "@/lib/sources/profily";
-import { getKept, getMarkedTenders, getSpend, getState, saveProfiles, saveUi, setKept, setStatus, type Kept } from "@/lib/store";
+import { redis, getKept, getMarkedTenders, getSpend, getState, saveProfiles, saveUi, setKept, setStatus, type Kept } from "@/lib/store";
 
 export async function GET(req: Request) {
   // účet musí nejdřív zapnout 2FA (proxy.ts): žádná data, jen pokyn
@@ -14,6 +15,8 @@ export async function GET(req: Request) {
   return Response.json({
     ...state,
     marked,
+    morningTips: redis ? (await redis.get<ScoredTender[]>(await userKey("morningTips")) ?? [])
+      .filter(t => t.watchAt && Date.parse(t.watchAt) >= Date.now() - 7 * 86400_000) : [],
     kept,
     spend,
     budget: Number(process.env.AI_BUDGET_USD) || 5,

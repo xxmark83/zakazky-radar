@@ -4,13 +4,13 @@ import type { Change, ScoredTender } from "./types";
 
 /** Změny podle dnešních dat z profilů zadavatelů. Vrací změny a aktualizované zakázky. */
 export function changesFromProfily(tenders: ScoredTender[]) {
-  const fresh = profilyById(tenders.map((t) => t.id));
+  const fresh = profilyById(tenders.map((t) => t.profileId ?? t.id));
   const out: { tender: ScoredTender; changes: Change[] }[] = [];
   for (const t of tenders) {
-    const f = fresh.get(t.id);
+    const f = fresh.get(t.profileId ?? t.id);
     if (!f) continue;
     // Chybějící údaj z profilu nesmí při přejmenování vymazat dříve známou lhůtu.
-    const keepLots = t.deadlines?.some(d => d.lot);
+    const keepLots = t.deadlines?.some(d => d.lot) || (t.deadlines?.length ?? 0) > 1 && !f.deadlines?.length;
     const deadline = keepLots ? t.deadline : f.deadline || t.deadline;
     const deadlines = keepLots ? t.deadlines : f.deadlines?.length ? f.deadlines : deadline === t.deadline ? t.deadlines : undefined;
     const now = { title: f.title || t.title, deadline, deadlines };

@@ -85,7 +85,9 @@ const richness = (t: Tender) => (t.description.trim() ? 4 : 0) + (t.cpv.length ?
 
 /** Jeden záznam ze skupiny: základ je ten nejúplnější, chybějící údaje doplní ostatní. */
 export function merge(members: Tender[], id: string): Tender {
-  if (members.length === 1) return members[0].id === id ? members[0] : { ...members[0], id };
+  const profileId = members.find(t=>t.source === "Profily zadavatelů")?.id;
+  const alias = profileId && profileId !== id ? { profileId } : {};
+  if (members.length === 1) return members[0].id === id ? members[0] : { ...members[0], ...alias, id };
   const sorted = [...members].sort((a, b) => richness(b) - richness(a));
   const main = sorted[0];
   const pick = <K extends keyof Tender>(k: K) => sorted.find((t) => t[k] !== null && t[k] !== undefined && t[k] !== "")?.[k] ?? main[k];
@@ -93,6 +95,7 @@ export function merge(members: Tender[], id: string): Tender {
   const withValue = sorted.find((t) => t.value);
   return {
     ...main,
+    ...alias,
     id,
     buyer: pick("buyer"),
     published: members.map((t) => t.published).filter((d): d is string => Boolean(d)).sort()[0] ?? null,

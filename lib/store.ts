@@ -23,7 +23,7 @@ const K = {
 };
 
 // poznámky, AI rozbory a návrhy nabídek: hash id -> hodnota
-const KEPT = ["notes", "analysis", "drafts", "changes", "history", "checks", "results", "assess"] as const;
+const KEPT = ["notes", "analysis", "drafts", "changes", "history", "checks", "results", "assess", "samples"] as const;
 export type Kept = (typeof KEPT)[number];
 
 export async function getKept() {
