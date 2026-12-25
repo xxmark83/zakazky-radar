@@ -13,6 +13,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+const collectionStart = new Date().toISOString();
 const OUT = "data/isvz-vysledky.json";
 const DNS_OUT = "data/isvz-dns.json";
 const UA = "zakazky-radar (verejne zakazky, kontakt pres GitHub xxmark83)";
@@ -210,7 +211,7 @@ const awardsOut = [...merged.values()]
   .filter((a) => !a.published || a.published >= cutoff.toISOString().slice(0, 10))
   .sort((a, b) => (b.published ?? "").localeCompare(a.published ?? ""));
 const monthsOut = [...new Set([...prev.months, ...done.map(([ym]) => ym).filter((x) => x !== "soubor")])].sort();
-writeFileSync(OUT, JSON.stringify({ updated: new Date().toISOString(), cpv: CPV, months: monthsOut, awards: awardsOut }));
+writeFileSync(OUT, JSON.stringify({ startedAt: collectionStart, batchId: "isvz-" + collectionStart, finishedAt: new Date().toISOString(), updated: new Date().toISOString(), cpv: CPV, months: monthsOut, awards: awardsOut }));
 console.log(`Hotovo: ${awardsOut.length} smluv, měsíce ${monthsOut[0] ?? "–"} až ${monthsOut.at(-1) ?? "–"}`);
 
 // DNS: novější záznam téhož systému přepíše starší; zrušené a skončené vypadnou
@@ -218,5 +219,5 @@ const today = new Date().toISOString().slice(0, 10);
 const systems = new Map(prevDns.map((d) => [d.id, d]));
 for (const [, , rows] of done) for (const r of rows) if (!systems.has(r.id) || (r.updated ?? "") >= (systems.get(r.id).updated ?? "")) systems.set(r.id, r);
 const dnsOut = [...systems.values()].filter((d) => !d.cancelled && (!d.end || d.end >= today));
-writeFileSync(DNS_OUT, JSON.stringify({ updated: new Date().toISOString(), cpv: CPV, systems: dnsOut }));
+writeFileSync(DNS_OUT, JSON.stringify({ startedAt: collectionStart, batchId: "isvz-" + collectionStart, finishedAt: new Date().toISOString(), updated: new Date().toISOString(), cpv: CPV, systems: dnsOut }));
 console.log(`Hotovo: ${dnsOut.length} aktivních dynamických nákupních systémů`);

@@ -12,7 +12,7 @@ const MAX_PDF_TOTAL = 20_000_000; // Claude bere nejvýš 32 MB na dotaz (base64
 const MAX_TEXT = 60_000; // znaků z Wordu a textu
 
 export type DocRef = { url: string; type: string };
-export type Doc = { name: string; type: string } & ({ pdf: string } | { text: string });
+export type Doc = { name: string; type: string; sourceUrl?: string } & ({ pdf: string } | { text: string });
 
 const ddmmyyyy = (d: Date) =>
   `${String(d.getDate()).padStart(2, "0")}${String(d.getMonth() + 1).padStart(2, "0")}${d.getFullYear()}`;
@@ -254,7 +254,7 @@ async function fetchDocsFresh(t: Tender): Promise<DocReport> {
           }
           pdfBytes += size;
         } else if (d.text.length >= MAX_TEXT) skipped.push({ name: d.name, why: `přečten jen začátek (prvních ${MAX_TEXT.toLocaleString("cs-CZ")} znaků)` });
-        docs.push(d);
+        docs.push({ ...d, sourceUrl: ref.url });
       }
     } catch {
       skipped.push({ name: refName(ref), why: "nepodařilo se stáhnout" });

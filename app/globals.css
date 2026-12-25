@@ -1431,3 +1431,30 @@ button.maybe-toggle > span:last-child { flex: none; color: var(--text); font-wei
 select.period { display: inline-block; width: auto; height: auto; padding: 3px 26px 3px 10px; margin: 0 2px; font: inherit; font-size: 14px; font-weight: 600; vertical-align: baseline; }
 .assess-summary { margin: 10px 0 0; }
 .source-note { padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--mid) 45%, var(--line)); border-radius: 10px; }
+
+/* Rozhodování na Dnes – navazuje na existující kartu zakázky. */
+.decision-item, .decision-notes, .reviews, .today-main, .today-side { min-width: 0; }
+.decision-item { border-block-end: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 8px; }
+.decision-notes { padding: 12px 14px 2px; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.decision-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; justify-content:space-between; }
+.decision-head .link { text-align:left; font-size:15px; font-weight:700; }
+.decision-head span, .decision-notes small, .decision-notes dt, .reviews small { color:var(--muted); font-size:12px; }
+.decision-notes p, .reviews p { margin:6px 0; }
+.decision-notes dl { display:grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap:8px; margin:12px 0; }
+.decision-notes dd { margin:2px 0; font-size:14px; font-weight:600; font-variant-numeric:tabular-nums; }
+.decision-notes summary, .tip-group summary { cursor:pointer; padding:8px 0; font-weight:600; transition:color .15s ease; }
+.decision-notes summary:hover, .tip-group summary:hover { color:var(--accent); }
+.tip-group { padding:6px 2px; border-top:1px solid var(--line); margin-block:8px; overflow-wrap:anywhere; }
+.tip-group summary small { display:block; font-weight:400; margin:5px 0; }
+.review-line { padding:10px 0; border-top:1px solid var(--line); display:grid; gap:6px; }
+.review-line .link { white-space:normal; text-align:left; line-height:1.45; }
+.review-line div { display:flex; gap:8px; }
+.review-line div button { padding:7px 12px; min-height:36px; }
+.cutoff, .run-stamp { overflow-wrap:anywhere; font-size:13px; font-variant-numeric:tabular-nums; }
+.qual:focus { outline:2px solid var(--accent); outline-offset:3px; }
+@media(max-width:540px) {
+  .decision-notes { padding-inline:4px; }
+  .decision-notes dl { grid-template-columns:1fr; gap:3px; }
+  .decision-notes dl div { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+  .decision-notes dd { font-size:13px; text-align:right; }
+}

@@ -53,7 +53,7 @@ export function datasets(): Dataset[] {
       id: "profily",
       name: "Profily zadavatelů",
       what: "E-ZAK, Tender arena, eGORDION, PROEBIZ a další",
-      count: `${fmt(p.ok)} z ${fmt(p.profiles)} profilů prošlo, ${fmt(p.open)} otevřených zakázek`,
+      count: `${fmt(p.ok)} z ${fmt(p.profiles)} profilů prošlo, ${fmt(p.open)} záznamů včetně RSS`,
       updated: p.updated,
       where: "GitHub každou noc (asi 23:17)",
       next: nextDaily(22, 17),
@@ -65,6 +65,8 @@ export function datasets(): Dataset[] {
         p.profiles > p.ok
           ? p.never !== null
             ? [
+                p.missingHosts?.length ? "Nejvíc chybějících profilů · " + p.missingHosts.slice(0,5).map(([h,n]) => h + " (" + n + ")").join(", ") : "",
+                p.retryCount ? "Opakované pokusy · " + p.retryCount : "",
                 p.never ? `${fmt(p.never)} profilů se zatím nepodařilo stáhnout ani jednou (často chybná adresa v registru) – jejich zakázky z profilu nevidíme` : "",
                 (p.stale ?? p.profiles - p.ok - p.never) > 0
                   ? `${fmt(p.stale ?? p.profiles - p.ok - p.never)} se naposled stáhlo před víc než 14 dny, zkouší se znovu každou noc`

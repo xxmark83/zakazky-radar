@@ -8,6 +8,8 @@ export type Tender = {
   buyer: string;
   published: string | null;
   deadline: string | null;
+  deadlines?: import("./deadlines").Cutoff[];
+  profileId?: string; // původní id z profilu při spojení s jiným zdrojem
   value: number | null;
   currency: string | null;
   cpv: string[];
@@ -18,6 +20,7 @@ export type Tender = {
 };
 
 export type ScoredTender = Tender & {
+  watchAt?: string;
   score: number; // 0–100
   reason: string;
   product: string; // který z mých produktů sedí
@@ -119,6 +122,7 @@ export type BuyerAi = {
 export type QualItem = {
   area: "základní" | "profesní" | "ekonomická" | "technická" | "jiné";
   requirement: string;
+  evidenceUrl?: string;
   where: string; // článek / strana / příloha
   status: "splněno" | "doložit" | "nesplněno" | "nejasné";
   how: string; // čím doložit, nebo jak vyřešit (subdodavatel, partner, certifikace…)

@@ -4,6 +4,9 @@ import { createContext, Fragment, useContext, useEffect, useRef, useState } from
 import { createPortal } from "react-dom";
 import type { GuideChapter } from "@/lib/guide";
 import { makeDocx, type Block } from "@/lib/docx";
+import { decision, review, type Review } from "@/lib/decision";
+import { DecisionNotes, ReviewList } from "./Decision";
+import { current, future, schedule, clockText, cutoffText, isOpen, calendarTime, pragueDay } from "@/lib/deadlines";
 import { questionsDeadline, winChance } from "@/lib/bidmath";
 import { coverSheet, eligibility, referenceList } from "@/lib/templates";
 import type { Company, Reference } from "@/lib/company";
@@ -89,6 +92,7 @@ type ServerState = {
   statuses?: Record<string, Status>;
   profiles?: WatchedProfile[];
   marked?: ScoredTender[];
+  morningTips?: ScoredTender[];
   profily?: { updated: string; profiles: number; ok: number; open: number } | null;
   kept?: Kept | null;
   spend?: number | null;
@@ -116,9 +120,10 @@ type Kept = {
   checks: Record<string, Checks>;
   results: Record<string, Outcome>;
   assess: Record<string, Assessment>;
+  samples: Record<string, Review>;
 };
 type KeptKind = keyof Kept;
-const EMPTY_KEPT: Kept = { notes: {}, analysis: {}, drafts: {}, changes: {}, history: {}, checks: {}, results: {}, assess: {} };
+const EMPTY_KEPT: Kept = { notes: {}, analysis: {}, drafts: {}, changes: {}, history: {}, checks: {}, results: {}, assess: {}, samples: {} };
 type Keep = <K extends KeptKind>(kind: K, id: string, value: Kept[K][string] | null) => void;
 
 type Model = "opus" | "haiku";
@@ -201,9 +206,9 @@ const scoreColor = (s: number) => (s < 0 ? "var(--low)" : s >= 75 ? "var(--good)
 const scoreLabel = (s: number) => (s < 0 ? "bez AI" : s >= 75 ? "sedí" : s >= 50 ? "částečně" : "slabě");
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 // dnešek v místním čase (ne UTC – kolem půlnoci by jinak ukazoval včerejšek)
-const today = () => new Date().toLocaleDateString("sv-SE");
+const today = () => pragueDay();
 // uložené výsledky bez zakázek, kterým mezitím prošla lhůta
-const loadResults = () => load<ScoredTender[]>("zr-results", []).filter((t) => !t.deadline || t.deadline.slice(0, 10) >= today());
+const loadResults = () => load<ScoredTender[]>("zr-results", []).filter(t => isOpen(t)).map(t => current(t));
 
 // Skóre se pamatují podle textu „Co nabízím“ (lib/profile-key.ts) – po jeho změně AI hodnotí znovu.
 const SCORE_CAP = 5000;
@@ -230,7 +235,7 @@ function exportCsv(rows: ScoredTender[]) {
   const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const lines = [
     ["Skóre", "Název", "Zadavatel", "Zdroj", "Lhůta", "Hodnota", "Produkt", "Proč", "Odkaz", "Oblast"],
-    ...rows.map((t) => [t.score < 0 ? "" : t.score, t.title, t.buyer, t.source, t.deadline, t.value ? Math.round(t.value) : "", t.product, t.reason, t.url, areasOf(t).join(", ")]),
+    ...rows.map((t) => [t.score < 0 ? "" : t.score, t.title, t.buyer, t.source, schedule(t).map(cutoffText).join(" | "), t.value ? Math.round(t.value) : "", t.product, t.reason, t.url, areasOf(t).join(", ")]),
   ].map((r) => r.map(esc).join(";"));
   download(`zakazky-${today()}.csv`, "\uFEFF" + lines.join("\r\n"), "text/csv;charset=utf-8");
 }
@@ -238,24 +243,25 @@ function exportCsv(rows: ScoredTender[]) {
 // lhůta do kalendáře s připomenutím 2 dny předem
 function exportIcs(t: ScoredTender) {
   const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/[,;]/g, (m) => `\\${m}`).replace(/\n/g, "\\n");
-  const day = t.deadline!.replace(/-/g, "");
   const text = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//zakazky-radar//CS",
+    ...schedule(t).flatMap((d, i) => [
     "BEGIN:VEVENT",
-    `UID:${t.id}@zakazky-radar`,
+    `UID:${esc(t.id)}-${esc(d.lot ?? String(i))}@zakazky-radar`,
     `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`,
-    `DTSTART;VALUE=DATE:${day}`,
-    `SUMMARY:${esc(`Lhůta: ${t.title}`)}`,
+    calendarTime(d),
+    `SUMMARY:${esc(`Lhůta ${d.lot ?? ""} · ${t.title}`)}`,
     `DESCRIPTION:${esc(`${t.buyer}\n${t.url}`)}`,
-    `URL:${t.url}`,
+    ...(typeof t.url === "string" ? [`URL:${esc(t.url)}`] : []),
     "BEGIN:VALARM",
     "TRIGGER:-P2D",
     "ACTION:DISPLAY",
     "DESCRIPTION:Lhůta za 2 dny",
     "END:VALARM",
     "END:VEVENT",
+    ]),
     "END:VCALENDAR",
   ].join("\r\n");
   download(`lhuta-${t.id}.ics`, text, "text/calendar");
@@ -463,7 +469,7 @@ export default function Home() {
       return next;
     });
   };
-  const ai: Ai = { model: prefs.model, noAi: spent >= prefs.budget, slovakia: prefs.slovakia, onCost };
+  const ai: Ai = { model: prefs.model, noAi: !server.db || !server.ai || spent >= prefs.budget, slovakia: prefs.slovakia, onCost };
   // vybraná volba a úpravy „Co hledám“ se sdílí i bez hledání
   useEffect(() => {
     if (!ready) return;
@@ -669,9 +675,11 @@ export default function Home() {
           </aside>
         )}
         <div className="content">
+          {ready && !server.db && <p className="note">Lokální režim · Placená AI a hlídání vyžadují Redis pro kontrolu limitu. Ruční hledání funguje dál.</p>}
           {tab === "today" && <DataStrip open={() => setSettings(true)} />}
           {tab === "today" && (
             <TodayTab
+              morning={server.morningTips ?? []}
               key={synced}
               since={since}
               statuses={statuses}
@@ -687,6 +695,7 @@ export default function Home() {
           )}
           {tab === "search" && (
             <SearchTab
+              keep={keep}
               since={since}
               activeId={detail?.id ?? null}
               wide={wide}
@@ -882,14 +891,15 @@ function Settings(props: {
           <div className="budget-row">
             <b>{usd(spent)}</b>
             <span>
-              z {prefs.budget} $ tento měsíc{server.db ? "" : " (v tomto prohlížeči)"}
+              z {prefs.budget} $ tento měsíc{server.db ? " včetně rezervací" : " (historie prohlížeče)"}
             </span>
           </div>
           <div className="meter">
             <span style={{ width: `${pct}%`, background: pct >= 100 ? "var(--bad)" : pct >= 80 ? "var(--mid)" : "var(--good)" }} />
           </div>
-          {spent >= prefs.budget && (
-            <p className="note">Limit je vyčerpaný: nové zakázky se zobrazí bez AI hodnocení, posouzení jsou vypnutá.</p>
+          {!server.db && <p className="note">Placená AI je vypnutá. Měsíční rozpočet vyžaduje připojení k Redisu. Hledání zůstává dostupné.</p>}
+          {server.db && spent >= prefs.budget && (
+            <p className="note">Limit je vyčerpaný. Nové zakázky se zobrazí bez AI hodnocení, posouzení jsou vypnutá.</p>
           )}
         </div>
         <label>Model pro hodnocení a posouzení</label>
@@ -942,7 +952,7 @@ function Settings(props: {
 
         <DataStatus part="data" />
         <h3 className="sec">Připojení</h3>
-        <Check ok={server.ai} label="AI hodnocení (ANTHROPIC_API_KEY)" />
+        <Check ok={server.ai && server.db} label="AI hodnocení (ANTHROPIC_API_KEY a Redis pro měření limitu)" />
         <Check ok={server.db} label="Databáze – stejná data na všech zařízeních (Upstash)" />
 
           </>
@@ -1164,6 +1174,7 @@ const VALUES: Record<ValueRange, { label: string; test: (v: number | null) => bo
 };
 
 function SearchTab(props: {
+  keep: Keep;
   since: string | null;
   activeId: string | null;
   wide: boolean;
@@ -1266,11 +1277,16 @@ function SearchTab(props: {
             newScores: Record<string, Score>;
             warnings?: string[];
             results: ScoredTender[];
+            sample?: Review;
           };
         }),
       );
+      const sample = review(form.name, data.flatMap(d => d.sample ? [...d.sample.top,...d.sample.below] : d.results), form.minScore);
+      if (sample.top.length || sample.below.length) props.keep("samples","search-"+profileKey(form.profile), sample);
       saveScores(form.profile, Object.assign({}, ...data.map((d) => d.newScores)));
-      const all = data.flatMap((d) => d.results).sort((a, b) => b.score - a.score);
+      const sorted = data.flatMap((d) => d.results).sort((a, b) => b.score - a.score);
+      const seen = new Set<string>();
+      const all = sorted.filter(t => !seen.has(t.id) && seen.add(t.id));
       // co přibylo od minulého hledání
       const before = new Set(load<ScoredTender[]>("zr-results", []).map((r) => r.id));
       const added = before.size ? all.filter((r) => !before.has(r.id)).map((r) => r.id) : [];
@@ -1299,7 +1315,7 @@ function SearchTab(props: {
   // „Vše“ skrývá odmítnuté; u filtru stavu ukázat i dříve označené zakázky, které už nejsou ve výsledcích
   const pool =
     filter === "all"
-      ? results.filter((r) => statuses[r.id] !== "no")
+      ? results.filter((r) => statuses[r.id] !== "no" && isOpen(r)).map(t=>current(t))
       : [...results, ...Object.values(marked).filter((m) => !results.some((r) => r.id === m.id))].filter(
           (r) => statuses[r.id] === filter,
         );
@@ -1317,12 +1333,14 @@ function SearchTab(props: {
   // „Sedí“ (75+) nahoře, „Možná“ (pod 75) sbalené pod nimi – jen při řazení podle skóre ve „Vše“.
   // Nehodnocené (bez AI) zůstávají nahoře, ať nezapadnou.
   const isMaybe = (t: ScoredTender) => t.score >= 0 && t.score < 75;
-  const split = sort === "score" && filter === "all" && shown.some(isMaybe) && shown.some((t) => !isMaybe(t));
-  const strong = split ? shown.filter((t) => !isMaybe(t)) : shown;
-  const maybe = split ? shown.filter(isMaybe) : [];
+  const verify = shown.filter(t => t.kind === "open" && !t.deadline && t.source !== "DNS");
+  const regular = shown.filter(t => t.deadline || t.kind !== "open" || t.source === "DNS");
+  const split = sort === "score" && filter === "all" && regular.some(isMaybe) && regular.some((t) => !isMaybe(t));
+  const strong = split ? regular.filter((t) => !isMaybe(t)) : regular;
+  const maybe = split ? regular.filter(isMaybe) : [];
   const newer = strong.filter(isNew);
   const older = strong.filter((t) => !isNew(t));
-  const ordered = [...newer, ...older, ...(maybeOpen ? maybe : [])];
+  const ordered = [...newer, ...older, ...verify, ...(maybeOpen ? maybe : [])];
 
   const card = (t: ScoredTender) => (
     <TenderCard
@@ -1634,6 +1652,7 @@ function SearchTab(props: {
               </Fragment>
             ) : null,
           )}
+        {!loading && verify.length > 0 && <><div className="since-line">Ověřit lhůtu ({verify.length})</div>{verify.map(card)}</>}
         {!loading && maybe.length > 0 && (
           <>
             <button
@@ -1774,7 +1793,7 @@ function Deadline({ d, short, icon }: { d: string | null; short?: boolean; icon?
     return (
       <span className="deadline none">
         {icon && <Icon n="clock" size={14} />}
-        lhůta neuvedena
+        ověřit lhůtu
       </span>
     );
   return (
@@ -1828,7 +1847,7 @@ function NextLine({ t, status }: { t: ScoredTender; status: Status }) {
   const kept = useContext(KeptCtx);
   const a = kept.assess?.[t.id];
   if (!ACTIVE.includes(status) && !a) return null;
-  const nk = nextKind(status, a, kept.drafts[t.id]);
+  const nk = nextKind(t, status, a, kept.drafts[t.id]);
   const q = ACTIVE.includes(status) && status !== "sent" ? questionsDeadline(t.deadline, kept.analysis[t.id]?.questionsDeadline) : null;
   const qSoon = q && q.date >= today() && q.date <= new Date(Date.now() + 14 * 86400_000).toLocaleDateString("sv-SE");
   if (!nk && !a && !qSoon) return null;
@@ -1998,7 +2017,7 @@ function TenderCard(props: {
                 přidat se lze kdykoli
               </span>
             ) : (
-              <Deadline d={t.deadline} icon />
+              <span><Deadline d={t.deadline} icon />{t.deadlines?.length ? <small className="hint"> {clockText(future(t)[0]?.time)} {t.deadlines.length > 1 && " · více lhůt"}</small> : null}</span>
             )}
           </div>
           <h3>
@@ -2059,7 +2078,7 @@ function TenderCard(props: {
 const CHANGE_LABEL: Record<Change["field"], string> = { deadline: "Lhůta", title: "Název", value: "Hodnota", description: "Popis" };
 
 const changeValue = (c: Change, v: string) =>
-  c.field === "deadline" && /^\d{4}-\d\d-\d\d/.test(v)
+  c.field === "deadline" && /^\d{4}-\d\d-\d\d$/.test(v)
     ? new Date(v).toLocaleDateString("cs-CZ")
     : c.field === "value" && Number(v)
       ? money(Number(v))
@@ -2104,8 +2123,7 @@ function Detail(props: {
   const assessed = kept.assess?.[t.id] ?? null;
   // souhrn pro telefon: nejspolehlivější verdikt, který máme (posouzení > rozbor > jen skóre)
   const left = daysLeft(t.deadline);
-  const decided = Object.values(kept.results);
-  const chance = winChance({ score: t.score, offersAvg: null, small: isSmall(t), ownWins: decided.filter((r) => r.winner === "my").length, ownDecided: decided.length });
+
   const short = (v: number, cur: string | null) =>
     (cur ?? "CZK") === "CZK" && v >= 1_000_000 ? `${(Math.round(v / 100_000) / 10).toLocaleString("cs-CZ")} mil. Kč` : money(v, cur);
   const ana = kept.analysis[t.id];
@@ -2191,10 +2209,11 @@ function Detail(props: {
       setBusy(null);
     }
   }
-  const nk = nextKind(status, assessed, draft);
+  const nk = nextKind(t, status, assessed, draft);
   const next: { label: string; run: () => void; ai?: boolean } | null =
-    nk === "assess"
-      ? { label: NEXT_TEXT.assess, run: () => goTo("d-assess") }
+    nk === "date" ? { label: NEXT_TEXT.date, run: () => goTo("d-top") }
+      : nk === "assess" || nk === "verify"
+      ? { label: NEXT_TEXT[nk], run: () => goTo("d-assess") }
       : nk === "draft"
         ? { label: NEXT_TEXT.draft, run: () => (goTo("d-draft"), runAi("draft")), ai: true }
         : nk === "word"
@@ -2233,7 +2252,7 @@ function Detail(props: {
       {
         p: [
           `Zadavatel: ${t.buyer}`,
-          `Lhůta: ${t.deadline ? new Date(t.deadline).toLocaleDateString("cs-CZ") : "neuvedena"}`,
+          `Lhůta: ${schedule(t).map(cutoffText).join(" | ") || "neuvedena"}`,
           `Předpokládaná hodnota: ${money(t.value, t.currency)}`,
           `Odkaz: ${t.url}`,
         ].join("\n"),
@@ -2376,16 +2395,17 @@ function Detail(props: {
               <b>{t.value ? short(t.value, t.currency) : "neuvedena"}</b>
             </div>
             <div>
-              <small>Šance</small>
-              <b>asi {chance.pct} %</b>
+              <small>Shoda s nabídkou</small>
+              <b>{t.score >= 0 ? t.score + " / 100" : "bez skóre"}</b>
             </div>
           </div>
         </div>
         <dl className="facts">
           <div>
-            <dt>Lhůta</dt>
+            <dt>{t.deadlines?.length && t.deadlines.length > 1 ? "Lhůty částí" : "Lhůta"}</dt>
             <dd>
-              <Deadline d={t.deadline} short />
+              {isOpen(t) ? <Deadline d={t.deadline} short /> : "Lhůta uplynula"}
+              {t.deadlines?.map((d,i) => <div key={i} className={isOpen({ deadline: d.date, deadlines: [d] }) ? "cutoff" : "hint cutoff"}>{cutoffText(d)}</div>)}
             </dd>
           </div>
           <div>
@@ -2751,13 +2771,11 @@ function PriceHelper({
   const est = t.value && (t.currency ?? "CZK") === "CZK" ? t.value : null;
   const p = m?.prices;
   // odhad: u známé hodnoty 85–95 % (s vlastní zkušeností její poměr ±5 %), jinak běžné rozpětí podobných
-  const range: [number, number] | null = est
+  const range: [number, number] | null = p?.count && p.count >= 5 && p.p25 && p.p75 ? [p.p25,p.p75] : est
     ? ownRatio
-      ? [est * Math.max(0.5, ownRatio - 0.05), est * Math.min(1, ownRatio + 0.05)]
+      ? [est * Math.max(0, ownRatio - 0.05), est * (ownRatio + 0.05)]
       : [est * 0.85, est * 0.95]
-    : p?.p25 && p.median
-      ? [p.p25, p.median]
-      : null;
+    : null;
 
   return (
     <>
@@ -2768,6 +2786,7 @@ function PriceHelper({
         </button>
       ) : (
         <div className="price">
+          {range && <small className="hint">{p && p.count >= 5 ? "Prostředních 50 % cen ve vzorku" : "Modelové rozpětí podle předpokládané hodnoty"}</small>}
           {range ? (
             <p className="price-range">
               <b>
@@ -2786,7 +2805,8 @@ function PriceHelper({
                 ({ratios.length}×).
               </li>
             )}
-            {!ownRatio && est && <li>Běžně se vyhrává 5–15 % pod předpokládanou hodnotou; zapisuj výsledky a odhad se zpřesní.</li>}
+            {!ownRatio && est && (!p || p.count < 5) && <li>Scénář 85–95 % předpokládané hodnoty. Pro srovnání potřebujeme alespoň 5 cen.</li>}
+            {m && <li>Vzorek {m.period.from ?? "?"} až {m.period.to ?? "?"} · stav k {m.period.asOf}.</li>}
             {p?.median ? (
               <li>
                 Podobné zakázky ({p.count}): medián {money(p.median)}, běžně {money(p.p25, "")}– {money(p.p75)}.
@@ -2796,7 +2816,7 @@ function PriceHelper({
             ) : null}
             {m?.offers ? <li>Průměrně {m.offers.avg.toFixed(1).replace(".", ",")} nabídky na zakázku.</li> : null}
           </ul>
-          {m && <Chance t={t} offersAvg={m.offers?.avg ?? null} results={results} />}
+          {m && <Chance t={t} sampleSize={m.offers?.count ?? 0} offersAvg={m.offers?.avg ?? null} results={results} />}
           {m && m.topWinners.length > 0 && (
             <div className="similar">
               <h4>Kdo vyhrával podobné (3 roky)</h4>
@@ -2822,26 +2842,27 @@ function PriceHelper({
 }
 
 // hrubý odhad šance na výhru (lib/bidmath.ts)
-function Chance({ t, offersAvg, results }: { t: ScoredTender; offersAvg: number | null; results: Record<string, Outcome> }) {
+function Chance({ t, offersAvg, results, sampleSize }: { sampleSize: number; t: ScoredTender; offersAvg: number | null; results: Record<string, Outcome> }) {
   const decided = Object.values(results);
   const c = winChance({
-    score: t.score,
+    sampleSize, score: t.score,
     offersAvg,
     small: isSmall(t),
     ownWins: decided.filter((r) => r.winner === "my").length,
     ownDecided: decided.length,
   });
+  if (!c) return <p className="note">Pro modelový odhad chybí dost výsledků s počtem nabídek ({sampleSize} z 10).</p>;
   return (
     <div className={`chance ${c.level === "vysoká" ? "hi" : c.level === "střední" ? "mid" : "lo"}`}>
       <b>
-        Šance na výhru: {c.level}, asi {c.pct} %
+        Modelový scénář · {c.level} šance, asi {c.pct} %
       </b>
       <ul className="price-why">
         {c.why.map((w) => (
           <li key={w}>{w}</li>
         ))}
       </ul>
-      <span className="hint">Hrubý odhad – zpřesní se, když budeš zapisovat výsledky nabídek.</span>
+      <span className="hint">Orientační výpočet ze vzorku {sampleSize} řízení. Skutečná úspěšnost se může lišit.</span>
     </div>
   );
 }
@@ -2992,10 +3013,11 @@ function Assess({
           </h4>
           <div className="qual-list">
             {a.qualification.map((q, i) => (
-              <div key={i} className={`qual ${Q_STATUS[q.status]}`}>
+              <div key={i} id={`qual-${i}`} className={`qual ${Q_STATUS[q.status]}`}>
                 <span className="qual-st">{q.status}</span>
                 <div>
                   <b>{q.requirement}</b> <span className="hint">{q.area}{q.where ? `, ${q.where}` : ""}</span>
+                  {q.evidenceUrl && /^https:\/\//.test(q.evidenceUrl) && <p><a href={q.evidenceUrl} target="_blank" rel="noreferrer">Otevřít podklad ↗</a></p>}
                   {q.how && <p>{q.how}</p>}
                   {q.calc && (
                     <p className="qual-calc">
@@ -3468,16 +3490,22 @@ const JUMPS: [string, string][] = [
 const goTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
 // co je u zakázky další krok (jedno hlavní tlačítko v detailu, řádek na kartě)
-type NextKind = "assess" | "draft" | "word" | "sent" | null;
-function nextKind(status: Status, assess: Assessment | null | undefined, draft: Draft | null | undefined): NextKind {
+type NextKind = "verify" | "date" | "assess" | "draft" | "word" | "sent" | null;
+function nextKind(t: ScoredTender, status: Status, assess: Assessment | null | undefined, draft: Draft | null | undefined): NextKind {
   if (status === "no" || status === "won" || status === "lost") return null;
   if (status === "sent") return "sent";
+  if (!isOpen(t)) return null;
+  const d = decision(t, assess ?? undefined);
+  if (d.verifyDate) return "date";
   if (!assess) return "assess";
   if (assess.verdict === "nepodávat") return null;
+  if (!d.ready) return "verify";
   if (!draft) return "draft";
   return "word";
 }
 const NEXT_TEXT: Record<Exclude<NextKind, null>, string> = {
+  date: "Ověřit lhůtu",
+  verify: "Ověřit podmínky",
   assess: "Posoudit zakázku",
   draft: "Navrhnout nabídku",
   word: "Stáhnout podklady a podat",
@@ -3532,6 +3560,7 @@ const TOP_SHOWN = 12;
 // historie zadavatele: co za posledních 5 let podepsal, IT a související s touto zakázkou nahoře
 // úvodní obrazovka: co je nové, co hoří a co doporučuje AI
 function TodayTab(props: {
+  morning: ScoredTender[];
   since: string | null;
   statuses: Record<string, Status>;
   marked: Record<string, ScoredTender>;
@@ -3552,14 +3581,15 @@ function TodayTab(props: {
   }, []);
 
   const week = new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10);
-  const open = (t: ScoredTender) => !t.deadline || t.deadline >= today();
-  const newOnes = results.filter((t) => !statuses[t.id] && open(t) && isNewSince(t, since, fresh));
-  const tips = results
-    .filter((t) => !statuses[t.id] && open(t) && t.score >= 70)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3);
-  const deadlines = Object.values(marked)
-    .filter((t) => ["maybe", "bid"].includes(statuses[t.id]) && t.deadline && t.deadline >= today() && t.deadline <= week)
+  const morning = props.morning.filter(t => !statuses[t.id] && isOpen(t)).map(t => current(t));
+  const combined = [...new Map([...results.map(t=>current(t)),...morning].map(t=>[t.id,t])).values()].filter(t=>!statuses[t.id] && isOpen(t));
+  const newOnes = combined.filter(t => isNewSince(t, since, fresh) || (t.watchAt && (!since || t.watchAt > since)));
+  const dns = combined.filter(t=>t.source === "DNS").sort(CMP.score);
+  const candidates = combined.filter(t=>t.source !== "DNS" && (t.score >= 70 || morning.some(x=>x.id===t.id))).sort(CMP.score);
+  const tips = candidates.slice(0,3);
+  const remaining = morning.filter(t=>t.source!=="DNS" && !tips.some(x=>x.id===t.id));
+  const deadlines = Object.values(marked).map(t => current(t))
+    .filter((t) => ["maybe", "bid"].includes(statuses[t.id]) && isOpen(t) && t.deadline && t.deadline <= week)
     .sort(CMP.deadline);
   const changed = Object.values(marked).filter((t) => changes[t.id]?.length && ACTIVE.includes(statuses[t.id]));
   const fromBuyers = buyers.tenders.filter((t) => !statuses[t.id]).slice(0, 5);
@@ -3568,7 +3598,7 @@ function TodayTab(props: {
   // co dnes udělat: lhůty a dotazy na zadavatele do týdne, změny u rozpracovaných – seřazeno podle data
   type Todo = { t: ScoredTender; what: string; date: string | null; cls: string };
   const todo: Todo[] = [
-    ...deadlines.map((t) => ({ t, what: "Lhůta pro nabídku", date: t.deadline, cls: "urgent" })),
+    ...deadlines.flatMap(t => future(t).filter(d => d.date <= week).map(d => ({ t, what: "Lhůta pro nabídku " + [d.lot,clockText(d.time)].filter(Boolean).join(" · "), date: d.date, cls: "urgent" }))),
     ...Object.values(marked)
       .filter((t) => ["maybe", "bid"].includes(statuses[t.id]))
       .map((t) => ({ t, q: questionsDeadline(t.deadline, kept.analysis[t.id]?.questionsDeadline) }))
@@ -3582,9 +3612,10 @@ function TodayTab(props: {
     })),
   ].sort((a, b) => (a.date ?? "0").localeCompare(b.date ?? "0"));
 
+  const dueCount = todo.filter(x=>x.cls === "urgent").length;
   const chips: { v: number; l: string; go?: () => void }[] = [
     { v: newOnes.length, l: "nových od minula", go: goSearch },
-    { v: deadlines.length, l: deadlines.length === 1 ? "lhůta tento týden" : "lhůt tento týden", go: goBoard },
+    { v: dueCount, l: dueCount === 1 ? "lhůta do týdne" : "lhůt do týdne", go: goBoard },
     { v: changed.length, l: "změn u sledovaných", go: goBoard },
     { v: fromBuyers.length, l: "od sledovaných zadavatelů" },
   ];
@@ -3631,6 +3662,7 @@ function TodayTab(props: {
           {tips.length ? (
             <div className="list">
               {tips.map((t) => (
+                <div key={t.id} className="decision-item">
                 <TenderCard
                   key={t.id}
                   t={t}
@@ -3639,6 +3671,8 @@ function TodayTab(props: {
                   setStatus={setStatus}
                   openDetail={openDetail}
                 />
+                <DecisionNotes t={t} assessment={kept.assess?.[t.id]} fromWatch={morning.some(x=>x.id===t.id)} open={openDetail} />
+                </div>
               ))}
             </div>
           ) : (
@@ -3650,12 +3684,17 @@ function TodayTab(props: {
               <span>V záložce Zakázky klikni na Hledat – AI vybere, co sedí na tvou nabídku.</span>
             </div>
           )}
+          {remaining.length > 0 && <details className="tip-group" open><summary>Další tipy z hlídání ({remaining.length})</summary>
+            {remaining.map(t => <button key={t.id} className="mine-row" onClick={()=>openDetail(t)}><span>{t.title}</span><b>{t.score}</b></button>)}</details>}
+          {dns.length > 0 && <details className="tip-group"><summary>Registrace do DNS ({dns.length})</summary>
+            {dns.map(t => <button key={t.id} className="mine-row" onClick={()=>openDetail(t)}><span>{t.title}</span><small>{t.deadline ?? "Ověřit"}</small></button>)}</details>}
           <button className="primary big" onClick={goSearch}>
             <Icon n="search" size={18} />
             {results.length ? `Všechny vhodné zakázky (${results.length})` : "Najít zakázky"}
           </button>
         </div>
         <div className="today-side">
+          <ReviewList samples={kept.samples} statuses={statuses} open={openDetail} setStatus={setStatus}/>
           <RecentContracts />
           {fromBuyers.length > 0 && (
             <>
@@ -4080,6 +4119,7 @@ type Market = {
   isvz: { months: string[]; count: number } | null;
   smlouvy: { count: number } | null;
   offers: { avg: number; single: number; count: number } | null;
+  period: { from: string | null; to: string | null; asOf: string };
   prices: { count: number; p25: number | null; median: number | null; p75: number | null; min: number | null; max: number | null };
   topWinners: { name: string; wins: number; total: number; avg?: number | null }[];
   awards: Award[];
@@ -4178,7 +4218,7 @@ function MarketTab(props: { form: Form; slovakia: boolean; openCompetitor: (name
           </div>
           {data.isvz && data.isvz.months.length > 0 && (
             <p className="note">
-              ISVZ: {data.isvz.count.toLocaleString("cs-CZ")} smluv z IT, softwaru a vzdělávání, {data.isvz.months[0]} až{" "}
+              Vzorek {data.period.from ?? "?"} až {data.period.to ?? "?"} · přepočteno {data.period.asOf}. ISVZ: {data.isvz.count.toLocaleString("cs-CZ")} smluv z IT, softwaru a vzdělávání, {data.isvz.months[0]} až{" "}
               {data.isvz.months.at(-1)}
               {data.smlouvy ? `, Registr smluv: ${data.smlouvy.count.toLocaleString("cs-CZ")} smluv z IT` : ""}. Ceny jsou bez DPH.
             </p>
@@ -4444,7 +4484,7 @@ function WatchTab(props: {
       {(!server.cron || !server.email || !server.db) && (
         <div className="warn">
           {!server.db
-            ? "Bez databáze se hlídá jen výchozí profil „CRM a zákaznické portály“ se skóre 75+."
+            ? "Bez databáze je dostupné ruční vyhledávání bez placeného hodnocení. Pro hlídání připoj Redis."
             : "Ranní e-mail teď nechodí – co chybí, uvidíš v Nastavení → E-mailová upozornění."}
         </div>
       )}
@@ -5088,11 +5128,15 @@ function EventList({ events, who }: { events: { at: string; user?: string; event
 // Správa účtů (jen vlastník): které oblasti smí ostatní hledat a jestli smí upravovat klíčová slova
 // ---------- stav stažených dat a e-mailů ----------
 type DataSet = { id: string; name: string; what: string; count: string; updated: string | null; where: string; next: string | null; done?: number; pending?: string; late?: boolean };
-type MailRun = { at: string; log: string[]; sent?: { title: string; score: number; profile: string }[]; partial?: string[] };
+type MailRun = { at: string; extra?: boolean; batch?: import("@/lib/batches").Snapshot; accepted?: boolean; duplicateIds?: number; lagMinutes?: number | null; log: string[]; sent?: { title: string; score: number; profile: string }[]; partial?: string[] };
 // jeden ranní běh: co se stalo, které zakázky šly do e-mailu a které zdroje byly neúplné
 function MailRunView({ run }: { run: MailRun }) {
   return (
     <>
+      {run.batch && <p className="hint run-stamp">{run.extra ? "Doplnění" : "Ráno"} · {run.batch.id} · profily {when(run.batch.profiles)} · RSS {when(run.batch.feed)}
+        <br/>První načtení {when(run.batch.availableAt)} · sloučené duplicity {run.duplicateIds ?? 0}
+        {run.lagMinutes != null ? " · Resend přijal zprávu za " + run.lagMinutes + " min od načtení" : " · bez potvrzení odeslání"}
+      </p>}
       <ul className="mail-log">
         {run.log.map((l, i) => (
           <li key={i} className={/selhal|chyba/i.test(l) ? "err" : ""}>
@@ -5119,6 +5163,7 @@ function MailRunView({ run }: { run: MailRun }) {
 }
 type DataStatusRes = {
   datasets: DataSet[];
+  batch?: import("@/lib/batches").Snapshot;
   running: { name: string; started: string; url: string }[];
   mail: { to: string | null; from: string; testSender: boolean; ready: boolean; cron: boolean; last: MailRun | null; history?: MailRun[] };
   refresh: { ready: boolean; request: { id: string } | null; done: { id: string; at: string } | null } | null;
@@ -5184,7 +5229,7 @@ function DataStatus({ part }: { part: "data" | "mail" }) {
           </div>
           <span>{m.to ?? "žádná adresa – doplň ji ve Vercelu za dvojtečku: OWNER_JMENO=otisk:e-mail"}</span>
           <span className="hint">
-            Odesílatel {m.from}, každé ráno kolem 6:00 (v létě 7:00), jen když je něco nového. V pondělí navíc týdenní přehled.
+            Odesílatel {m.from}, každé ráno kolem 6:00 (v létě 7:00), jen když je něco nového. Po sběru může přijít doplnění. V pondělí navíc týdenní přehled.
           </span>
           {m.testSender && (
             <span className="hint">
@@ -5197,13 +5242,13 @@ function DataStatus({ part }: { part: "data" | "mail" }) {
         </div>
         <div className="data-row">
           <div className="data-head">
-            <b>Poslední ranní běh</b>
+            <b>Poslední kontrola upozornění</b>
             <span className="hint">{m.last ? when(m.last.at) : "zatím žádný záznam"}</span>
           </div>
           {m.last && <MailRunView run={m.last} />}
           {m.history?.length ? (
             <details className="mail-hist">
-              <summary>Předchozí běhy ({m.history.length}) – proč zakázka přišla nebo nepřišla</summary>
+              <summary>Předchozí běhy za 14 dní ({m.history.length}) – proč zakázka přišla nebo nepřišla</summary>
               {m.history.map((r) => (
                 <div key={r.at} className="run">
                   <b>{new Date(r.at).toLocaleString("cs-CZ", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })}</b>
@@ -5320,6 +5365,7 @@ function DataStrip({ open }: { open: () => void }) {
       </button>
       {show && (
         <>
+          {d.batch && <p className="hint run-stamp">Verze {d.batch.id} · začátek sběru {when(d.batch.startedAt)} · dokončení {when(d.batch.finishedAt)} · první načtení {when(d.batch.availableAt)}</p>}
           <DataDetails d={d} grid />
           <p className="data-line-foot">
             <button className="link" onClick={open}>

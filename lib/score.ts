@@ -29,7 +29,7 @@ const SCHEMA = {
 
 const SYSTEM = `Jsi zkušený bid manažer pro české (a slovenské) veřejné zakázky. Dostaneš popis nabídky dodavatele (malá firma s levnými SaaS aplikacemi) a seznam zakázek.
 Ke každé zakázce vrať:
-- score 0–100: jak reálně by dodavatel mohl zakázku vyhrát nebo se na ní podílet (jako hlavní dodavatel či subdodavatel). 80+ = přesně sedí, 50–79 = část plnění sedí, pod 30 = nesouvisí.
+- score 0–100: věcná shoda s nabídkou dodavatele (hlavního či subdodavatele). Skóre nevyjadřuje pravděpodobnost výhry. 80+ = přesně sedí, 50–79 = část plnění sedí, pod 30 = nesouvisí.
   Snižuj skóre, pokud zakázka vyžaduje rozsah, reference nebo obrat, který malá firma nesplní, nebo jde hlavně o hardware/stavbu.
 - product: který produkt/služba dodavatele sedí (krátce), nebo "–".
 - reason: jedna věta česky, proč.

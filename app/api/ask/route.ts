@@ -1,6 +1,5 @@
 import { askCited, pickModel } from "@/lib/ai";
 import { fetchDocs, type Doc } from "@/lib/docs";
-import { addSpend } from "@/lib/store";
 import type { Tender } from "@/lib/types";
 import { aiBudgetLeft, BUDGET_ERROR } from "@/lib/budget";
 
@@ -37,7 +36,6 @@ export async function POST(req: Request) {
       content: [...blocks, { type: "text", text: `Zakázka: ${body.tender.title}\n\nOtázka: ${body.question.trim()}` }],
       texts: docs.map((d) => ("text" in d ? d.text : "")),
     });
-    await addSpend(r.cost).catch(() => {});
     return Response.json({ ...r.data, cost: r.cost, docs: docs.map((d) => d.name) });
   } catch (e: any) {
     return Response.json({ error: `Odpověď selhala: ${e.message}` }, { status: 500 });

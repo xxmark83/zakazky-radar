@@ -1,3 +1,4 @@
+import { BudgetError } from "./budget";
 import { askJson, type ModelChoice } from "./ai";
 import type { Company, Reference } from "./company";
 import { fetchDocsReport, type Doc } from "./docs";
@@ -92,7 +93,7 @@ Pravidla:
   profesní (§ 77: výpis z OR/ŽR, oprávnění), ekonomická (obrat, pojištění), technická (§ 79: reference s počtem a hodnotou,
   tým a jeho praxe, certifikace ISO, bezpečnostní prověrky), a další podmínky (jistota, prohlídka místa, lhůty plnění,
   sankce, pokud jsou pro malou firmu zásadní). requirement = přesné znění požadavku zkráceně (čísla, počty, částky).
-  where = článek, strana nebo příloha, kde to stojí (u PDF text obsahuje značky [str. N]). status:
+  where = přesný název dokumentu, článek, strana nebo příloha, kde to stojí (u PDF text obsahuje značky [str. N]). status:
   splněno = z profilu/referencí je vidět, že splňuje (v how uveď čím – konkrétní reference či údaj);
   doložit = splňuje nebo snadno splní, ale musí dodat doklad (výpis, čestné prohlášení, pojistka);
   nesplněno = z profilu plyne, že nesplňuje (v how navrhni řešení: poddodavatel § 83, společná nabídka, partner, certifikace);
@@ -198,6 +199,7 @@ export async function assessTender(opts: {
   try {
     r = await ask(docs);
   } catch (e) {
+    if (e instanceof BudgetError) throw e;
     // moc stran nebo velké PDF: zkusit jen první PDF (a texty z Wordu), u jediného PDF jen texty
     const pdfs = docs.filter((d) => "pdf" in d);
     if (!pdfs.length) throw e;
@@ -210,6 +212,14 @@ export async function assessTender(opts: {
   const { summary, risks, offer, criteria, checklist, questionsDeadline, ...assessment } = r.data;
   // čísla (obrat, pojištění, hodnota a stáří referencí) se přepočítají proti profilu – výpočet má přednost před odhadem AI
   const data = applyChecks(assessment, c, opts.references, now);
+  for (const q of data.qualification) {
+    const matches = docs.filter(d => d.name && q.where.toLowerCase().includes(d.name.toLowerCase()));
+    const url = matches.length === 1 ? matches[0].sourceUrl : undefined;
+    if (url && /^https:\/\//i.test(url) && URL.canParse(url)) {
+      const page = q.where.match(/(?:str\.?|strana)\s*(\d+)/i)?.[1];
+      q.evidenceUrl = page && /\.pdf$/i.test(matches[0].name) ? url.split("#")[0] + "#page=" + page : url;
+    }
+  }
   // vyjde to cenově? a když něco nesplníme, kdo podobné zakázky vyhrává (možný partner)
   const price = priceCheck(data.delivery.totalMd, c?.dayRate, t.value, t.currency);
   const needPartner = data.verdict === "podat s partnerem" || data.qualification.some((q) => q.status === "nesplněno");

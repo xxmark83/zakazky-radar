@@ -34,7 +34,7 @@ export async function proxy(req: NextRequest) {
       headers: { "Content-Type": "text/plain; charset=utf-8" },
     });
   // kalendář lhůt si stahuje kalendářová aplikace bez přihlášení, ověřuje se tajným klíčem v adrese
-  if (!authEnabled() || PUBLIC.includes(path) || path.startsWith("/_next/") || path.startsWith("/api/calendar/"))
+  if (!authEnabled() || PUBLIC.includes(path) || /^\/api\/cron\/check-[1-4]$/.test(path) || path.startsWith("/_next/") || path.startsWith("/api/calendar/"))
     return pass(req);
   const s = await sessionDetails(req.cookies.get(COOKIE)?.value);
   if (s) {

@@ -8,6 +8,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { Readable } from "node:stream";
 
+const collectionStart = new Date().toISOString();
 const OUT = "data/smlouvy-it.json";
 const UA = "zakazky-radar (verejne zakazky, kontakt pres GitHub xxmark83)";
 const KEEP_MONTHS = 24;
@@ -139,5 +140,5 @@ cutoff.setUTCMonth(cutoff.getUTCMonth() - KEEP_MONTHS);
 const contracts = [...merged.values()]
   .filter((c) => !c.published || c.published >= cutoff.toISOString().slice(0, 10))
   .sort((a, b) => (b.published ?? "").localeCompare(a.published ?? ""));
-writeFileSync(OUT, JSON.stringify({ updated: new Date().toISOString(), contracts }));
+writeFileSync(OUT, JSON.stringify({ startedAt: collectionStart, batchId: "smlouvy-" + collectionStart, finishedAt: new Date().toISOString(), updated: new Date().toISOString(), contracts }));
 console.log(`Hotovo: ${contracts.length} smluv z IT za posledních ${KEEP_MONTHS} měsíců`);

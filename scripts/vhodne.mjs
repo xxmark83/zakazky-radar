@@ -67,11 +67,16 @@ function parseRss(xml) {
 
 function parseDetail(html, t) {
   const s = text(html);
+  const first = after(s, "Datum ukončení příjmu nabídek");
+  const stamp = isoDate(first) ? first : after(s, "Lhůta pro podání nabídek");
+  const deadline = isoDate(stamp);
+  const time = stamp.match(/\b\d{1,2}:\d{2}\b/)?.[0].padStart(5,"0");
   const info = s.split("Informace o zadavateli")[1] ?? "";
   return {
     ...t,
     buyer: after(info, "Název") || t.buyer,
-    deadline: isoDate(after(s, "Datum ukončení příjmu nabídek")) ?? isoDate(after(s, "Lhůta pro podání nabídek")),
+    deadline,
+    deadlines: deadline && time ? [{ date: deadline, time }] : undefined,
     regime: after(s, "Režim"),
     closed: !/neukončen/i.test(after(s, "Stav")),
     detail: true,
@@ -128,9 +133,10 @@ const waiting = tenders.filter((t) => !t.detail).length;
 const open = new Set(tenders.map((t) => t.id));
 for (const t of byId.values()) if (!open.has(t.id)) done.set(t.id, t.published);
 const doneList = [...done].filter(([, published]) => published >= cutoff);
+const finishedAt = new Date().toISOString();
 writeFileSync(
   OUT,
-  JSON.stringify({ updated: blocked && prev.updated ? prev.updated : new Date().toISOString(), tenders, done: doneList }),
+  JSON.stringify({ updated: blocked && prev.updated ? prev.updated : finishedAt, startedAt: new Date(started).toISOString(), finishedAt, batchId: blocked && !added && !details ? (prev.batchId || prev.updated) : "vu-" + finishedAt, partial: !!blocked, tenders, done: doneList }),
 );
 console.log(
   `Hotovo za ${Math.round((Date.now() - started) / 60_000)} min: ${added} nových z RSS, ${details} detailů, ` +

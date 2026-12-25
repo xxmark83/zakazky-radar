@@ -4,6 +4,7 @@ Stáhne české veřejné zakázky z bezplatných zdrojů a AI (Claude) ohodnot�
 jak sedí na moji nabídku (Kotva CRM, vzdělávací portál…).
 
 ## Záložky
+- **Dnes** – tři tipy s dalším krokem, blížící se lhůty, změny, registrace do DNS a zpětná vazba ke kvalitě hledání.
 - **Zakázky** – otevřené výzvy i připravované (předběžná oznámení, tržní konzultace); označím Zvažuji / Podám / Ne.
   AI skóre se pamatuje v prohlížeči podle textu „Co nabízím“, takže každé další hledání posílá AI jen nové zakázky.
 - **Detail zakázky** – údaje, stav, poznámky, AI rozbor na tlačítko (podmínky, rizika, co nabídnout, dotazy
@@ -35,15 +36,14 @@ Každý profil musí podle vyhlášky 345/2023 Sb. vydávat stejné XML (`<profi
   od svého posledního úspěchu (`data/profily-stav.json`), napřed ty s otevřenými zakázkami.
   Tender arena a eGORDION (stejné API) pustí asi 5 dotazů za minutu, proto se jejich ~3 300 profilů střídá
   po dnech; server, který vůbec neodpovídá, se v daném běhu přeskočí.
-- GitHub Actions (`.github/workflows/crawl.yml`) ho spouští každý večer ve 22:17 UTC s limitem 5 hodin
-  (veřejné repo nemá limit minut), takže data jsou hotová před ranním e-mailem;
-  commit spustí nasazení na Vercelu.
+- GitHub Actions (`.github/workflows/crawl.yml`) plánuje sběr na 22:17 UTC s limitem 5 hodin.
+  Start se může opozdit. Nové `data/profily.json` spouští sestavení i do pěti hodin od posledního nasazení.
   Ručně: GitHub → Actions → Sběr zakázek → Run workflow.
 
 ## Nastavení na Vercelu (Settings → Environment Variables)
 | Proměnná | K čemu | Povinné |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | AI hodnocení | ano |
+| `ANTHROPIC_API_KEY` | AI hodnocení | jen pro AI |
 | `APP_PASSWORD` | heslo do aplikace | doporučeno |
 | `OWNER_JMENO`, `USER_JMENO` | účty: hodnota = odtlačok z /heslo (nebo heslo), volitelně `:e-mail`; OWNER = vlastník (Správa účtů, dosavadní data) | volitelné |
 | `AUTH_KEY` | dlouhý náhodný řetězec: šifruje klíče 2FA v databázi a podepisuje přihlášení (přístup k databázi pak nestačí) | doporučeno |
@@ -51,10 +51,12 @@ Každý profil musí podle vyhlášky 345/2023 Sb. vydávat stejné XML (`<profi
 | `HLIDAC_TOKEN` | podlimitní zakázky | ne |
 | `CRON_SECRET` | ranní spouštění (libovolný dlouhý řetězec) | pro e-maily |
 | `RESEND_API_KEY`, `ALERT_EMAIL` | odesílání e-mailu (resend.com, zdarma) | pro e-maily |
-| Upstash Redis | Vercel → Storage → Upstash → Connect (nastaví `KV_REST_API_*` sám) | pro databázi |
+| Upstash Redis | Vercel → Storage → Upstash → Connect (nastaví `KV_REST_API_*` sám) | pro placenou AI, hlídání a synchronizaci |
 | `AI_MODEL`, `AI_BUDGET_USD` | výchozí model (`opus`/`haiku`) a měsíční limit; jde změnit v Nastavení | ne |
 
-Cron běží denně v 5:00 UTC (`vercel.json`). Bez databáze hlídá výchozí profil „CRM a zákaznické portály“.
+Ranní běh je naplánován na 05:00 UTC. Čtyři další kontroly zpracují nové verze profilů a RSS.
+Bez databáze lze hledat a pracovat v prohlížeči. Placená AI a doplnění přehledu vyžadují Redis.
+[Provoz, limity a kontrola po nasazení](docs/upgrade-1.56.md).
 
 ## Lokálně
 ```bash
@@ -66,6 +68,9 @@ npm run dev
 ## Verze
 Číslo verze je v `package.json`, zobrazuje se v patičce a v Nastavení. Při každém vydání ho zvýšit a doplnit sem.
 
+- **1.56.0** – Dnes spojuje výsledky hledání s hlídáním. U tipů je další krok, kvalifikace, cena práce, rezerva a konkurence z ISVZ. Zvlášť registrace do DNS, hodnocení nejlepších tipů a kontrolní vzorek pod prahem. Modelový odhad šance se zobrazuje až s 10 výsledky s počtem nabídek.
+- **1.55.0** – po ranním běhu se kontrolují nové verze dat, doplnění z profilů a RSS, historie za 14 dní, oddělené běhy účtů, dávky TED, lhůty částí a časy v kalendáři, opakování přechodných chyb sběru a společné rezervace limitu AI. Bez připojeného Redisu funguje hledání bez placeného hodnocení.
+- **1.54.2** – opraveny odkazy z Vhodného uveřejnění a ukládání posouzení. Ranní přehled bere změněné lhůty hned, počítá jedno ID jen jednou napříč hlídáními a do historie odeslaných zahrne tipy až po přijetí zprávy službou Resend. Next.js 16.4.5.
 - **1.54.1** – hláška „Jsi offline“ se ukáže, jen když server opravdu neodpovídá. Dřív stačilo, že prohlížeč nahlásil stav offline (VPN, přepnutí sítě, probuzení počítače), i když připojení fungovalo; teď se appka zeptá serveru a po obnovení spojení hláška sama zmizí.
 - **1.54.0** – úplnost zdrojů: hledání i ranní běh rozlišují „nic nového“ a „prohledali jsme jen část“. NEN hlásí, kolik slov stihl, kolik selhalo a kde se nenačetly všechny stránky; profily zadavatelů upozorní, když jsou stažená data starší než 30 hodin. V průběhu hledání má takový zdroj značku „částečně“ a nad výsledky zůstane upozornění. Nastavení → Upozornění ukazuje posledních 14 ranních běhů: řádky běhu, které zakázky šly do e-mailu, kolik jich bylo vyřazeno jako už poslané a které zdroje byly neúplné. Počítadla pokrytí profilů se počítají z jedné množiny (staženo do 14 dnů + starší + ani jednou = celkem; platí od příštího nočního sběru) a profil, který se nepodařilo stáhnout, už appka neoznačuje za „chybnou adresu“, ale říká, že jeho zakázky nevidí.
 - **1.53.0** – spolehlivost rozhodování: (1) zakázka se stejným názvem a zadavatelem, ale jiným evidenčním číslem na témže profilu (znovu vyhlášené řízení) je samostatná zakázka – nepřevezme staré „Ne“, skóre ani „už odesláno e-mailem“; na kartě má štítek „víc řízení“ a v detailu odkaz na druhé číslo. Dřív spojená řízení se rozdělí, stav si nechá to starší. (2) Posouzení: prázdná knihovna referencí nebo reference bez ceny či roku dává „nejasné – doplň“, ne „nesplněno → podat s partnerem“. (3) AI skóre se přepočítá, když zakázka po prvním hodnocení dostane znatelně bohatší popis, hodnotu nebo CPV. (4) Měsíční limit za AI hlídá server u hledání, ranního běhu, posouzení, rozboru i dotazů. (5) Produkce bez nastavených účtů se zamkne místo otevření. (6) První automatické testy (`npm test`) a kontrola v GitHub Actions při každé změně kódu.

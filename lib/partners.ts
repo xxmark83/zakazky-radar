@@ -9,12 +9,14 @@ import type { Partner, Tender } from "./types";
 const DAYS = 3 * 365;
 const pad = (prefix: string) => prefix.padEnd(8, "0");
 
-export function suggestPartners(t: Tender, own: string): Partner[] {
+export function comparableAwards(t: Pick<Tender, "title" | "cpv">) {
+  let basis = "podle názvu";
   let awards = [] as ReturnType<typeof isvzAwards>;
   const cpv = t.cpv.find((c) => /^\d{8}$/.test(c));
   if (cpv) {
     // nejdřív úzce (stejná pětimístná skupina CPV), když je výsledků málo, tak šířeji
     for (const len of [5, 4, 3]) {
+      basis = "CPV " + cpv.slice(0,len) + "…";
       awards = isvzAwards({ cpv: [pad(cpv.slice(0, len))], keywords: [], days: DAYS });
       if (awards.length >= 8) break;
     }
@@ -29,6 +31,11 @@ export function suggestPartners(t: Tender, own: string): Partner[] {
       });
     }
   }
+  return { rows: awards, basis };
+}
+
+export function suggestPartners(t: Tender, own: string): Partner[] {
+  const { rows: awards } = comparableAwards(t);
   const me = bare(own.replace(/,?\s*(spol\.\s*s\s*r\.\s*o\.|s\.\s*r\.\s*o\.|a\.\s*s\.)\s*$/i, ""));
   const firms = new Map<string, Partner & { last: string }>();
   for (const a of awards) {

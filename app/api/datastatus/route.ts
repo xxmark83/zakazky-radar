@@ -1,3 +1,4 @@
+import { snapshot } from "@/lib/batches";
 import { datasets, runningJobs } from "@/lib/datastatus";
 import { refreshReady, refreshState } from "@/lib/refresh";
 import { sendPlain } from "@/lib/email";
@@ -16,6 +17,7 @@ export async function GET() {
   ]);
   return Response.json({
     datasets: datasets(),
+    batch: await snapshot().catch(() => null),
     running,
     refresh: me.owner ? { ready: refreshReady(), ...refresh } : null,
     mail: {
@@ -25,7 +27,7 @@ export async function GET() {
       ready: Boolean(process.env.RESEND_API_KEY && me.email),
       cron: Boolean(process.env.CRON_SECRET),
       last: last ?? null,
-      history: (history ?? []).slice(1), // starší běhy (první je „last“)
+      history: (history ?? []).slice(1).filter(x => Date.parse(x.at) >= Date.now() - 14 * 86400_000), // starší běhy (první je „last“)
     },
   });
 }

@@ -1,3 +1,4 @@
+import { BudgetError } from "./budget";
 import { askJson, type AiResult, type ModelChoice } from "./ai";
 import { fetchDocs, type Doc } from "./docs";
 import type { Analysis, Draft, Tender } from "./types";
@@ -96,6 +97,7 @@ export async function analyzeTender(profile: string, t: Tender, model: ModelChoi
   try {
     r = await ask(used);
   } catch (e) {
+    if (e instanceof BudgetError) throw e;
     // moc stran nebo velké PDF: zkusit jen první PDF (a texty z Wordu), u jediného PDF jen texty
     const pdfs = docs.filter((d) => "pdf" in d);
     if (!pdfs.length) throw e;
