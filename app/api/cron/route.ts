@@ -1,3 +1,6 @@
+import {scoreInput} from "@/lib/discovery";
+import {warm} from "@/lib/feeds";
+import { alertRenewals } from "@/lib/remind";
 import { sendAlert, sendWeekly } from "@/lib/email";
 import { assessTender } from "@/lib/assess";
 import { getCompany, getReferences } from "@/lib/company";
@@ -21,6 +24,7 @@ export async function GET(req: Request) {
     return new Response("Unauthorized", { status: 401 });
   }
   // každý uživatel má svá hlídání, sledované, upozornění i e-mail – projdeme je po jednom
+  await warm("profily","vhodne","isvz-dns","isvz-vysledky","smlouvy-it");
   const list = users().length ? users() : [await currentUser()];
   const log: string[] = [];
   const started = Date.now();
@@ -49,6 +53,7 @@ async function runFor(req: Request, started: number): Promise<string[]> {
   const days = redis ? 30 : 1;
   const groups: { profile: string; tenders: ScoredTender[] }[] = [];
   const log: string[] = [];
+  try { const n=await alertRenewals(); if(n)log.push("Připomenuté obnovy: "+n); } catch {log.push("Chyba připomínek PRO");}
   const partial = new Set<string>(); // zdroje, které ráno vrátily jen část nebo selhaly
 
   for (const p of profiles) {
@@ -148,7 +153,7 @@ async function runFor(req: Request, started: number): Promise<string[]> {
     const budget = Number(prefs.budget) || Number(process.env.AI_BUDGET_USD) || 5;
     if (howMany && ((await getSpend()) ?? 0) < budget) {
       const best = groups
-        .flatMap((g) => g.tenders.map((t) => ({ t, profile: profiles.find((p) => p.name === g.profile)?.profile ?? "" })))
+        .flatMap((g) => g.tenders.map((t) => ({ t, profile: profiles.filter((p) => p.name === g.profile).map(scoreInput)[0] ?? "" })))
         .filter((x) => x.t.score >= 75)
         .sort((a, b) => b.t.score - a.t.score)
         .slice(0, howMany);

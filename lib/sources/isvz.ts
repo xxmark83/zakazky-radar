@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
+import { localOrCached } from "../feeds";
+
 import type { Award } from "../types";
 import { nutsRegion } from "./ted";
 
@@ -8,11 +8,11 @@ import { nutsRegion } from "./ted";
 type Row = Award & { buyerIco: string | null; winnerIco: (string | null)[]; nuts: string | null };
 type Data = { updated: string; cpv: string[]; months: string[]; awards: Row[] };
 
-let cache: { size: number; data: Data } | null = null;
+let cache: { raw: string; data: Data } | null = null;
 function load(): Data | null {
   try {
-    const raw = readFileSync(path.join(process.cwd(), "data/isvz-vysledky.json"), "utf8");
-    if (!cache || cache.size !== raw.length) cache = { size: raw.length, data: JSON.parse(raw) };
+    const raw = localOrCached("isvz-vysledky");
+    if (!cache || cache.raw !== raw) cache = { raw, data: JSON.parse(raw) };
     return cache.data;
   } catch {
     return null;

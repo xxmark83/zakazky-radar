@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { createContext, Fragment, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { GuideChapter } from "@/lib/guide";
@@ -11,6 +12,7 @@ import qrcode from "qrcode-generator";
 import { MB_LOGO } from "@/lib/logo";
 import { areasOf, combine, JOIN, PRESET_SHORT, PRESETS, productIsArea, selectedPresets, upgradeProfile } from "@/lib/presets";
 import { diff } from "@/lib/diff";
+import { feedback,scoreInput, queryMatch, signature, similarity } from "@/lib/discovery";
 import { profileKey } from "@/lib/profile-key";
 import { REGIONS } from "@/lib/regions";
 import type { Analysis, Assessment, Award, BuyerAi, BuyerHistory, Change, Checks, Contract, Draft, Outcome, Score, ScoredTender, Status, WatchedProfile } from "@/lib/types";
@@ -72,15 +74,16 @@ function Icon({ n, size = 16 }: { n: IconName; size?: number }) {
   );
 }
 
-type Tab = "today" | "search" | "board" | "market" | "watch";
+const Pro = dynamic(()=>import("./pro/Pro").then(m=>m.Pro),{ssr:false});
+type Tab = "pro" | "today" | "search" | "board" | "market" | "watch";
 const TABS: Record<Tab, string> = {
   today: "Dnes",
   search: "Zakázky",
   board: "Moje zakázky",
   market: "Průzkum trhu",
-  watch: "Hlídání",
+  pro:"PRO", watch: "Hlídání",
 };
-const TAB_ICON: Record<Tab, IconName> = { today: "home", search: "search", board: "board", market: "chart", watch: "bell" };
+const TAB_ICON: Record<Tab, IconName> = { today: "home", search: "search", board: "board", market: "chart", pro:"radar", watch: "bell" };
 
 type ServerState = {
   db: boolean;
@@ -269,6 +272,7 @@ const moneyShort = (v: number) =>
 
 export default function Home() {
   const [tab, setTab] = useState<Tab>("today");
+  useEffect(()=>{if(new URLSearchParams(location.search).has("pro"))setTab("pro")},[]);
   const [form, setForm] = useState({ ...PRESETS[0], days: 30, minScore: 40 });
   const [server, setServer] = useState<ServerState>({ db: false });
   const [statuses, setStatuses] = useState<Record<string, Status>>({});
@@ -422,6 +426,7 @@ export default function Home() {
           try {
             for (const k of Object.keys(localStorage)) if (k.startsWith("zr-")) localStorage.removeItem(k);
           } catch {}
+          if(last.form)setForm({...PRESETS[0], days:30,minScore:40});
           save("zr-user", s.user ?? "");
           if (s.multi) return location.reload(); // načíst znovu už jen s daty tohoto uživatele
         }
@@ -562,10 +567,10 @@ export default function Home() {
     const names = selectedPresets(form.name);
     const ok = names.length && names.every((n) => !a.presets || a.presets.includes(n));
     const c = ok ? combine(PRESETS.map((p) => p.name).filter((n) => names.includes(n))) : null;
-    const same = c && c.profile === form.profile && c.keywords === form.keywords && c.cpv === form.cpv;
+    const same = !form.strategy && c && c.profile === form.profile && c.keywords === form.keywords && c.cpv === form.cpv;
     if (ok && (a.edit || same)) return;
     const first = PRESETS.find((p) => !a.presets || a.presets.includes(p.name));
-    if (first) setForm({ ...form, ...combine(ok ? names : [first.name]) });
+    if (first) setForm({ ...form, strategy:undefined, ...combine(ok ? names : [first.name]) });
   }, [ready, server.access, form.name]);
 
   // rozpracované zakázky – číslo u záložky Moje zakázky
@@ -637,13 +642,13 @@ export default function Home() {
       <section className="hero">
         <h1>{HEADINGS[tab]}</h1>
         <p className="sub">
-          {tab === "today"
+          {tab === "pro" ? "Od končící smlouvy přes rozhodnutí týmu až k nabídce." : tab === "today"
             ? new Date().toLocaleDateString("cs-CZ", { weekday: "long", day: "numeric", month: "long" })
             : tab === "board"
             ? "Zakázky, se kterými pracuješ – přetáhni kartu do dalšího sloupce, jak postupuješ."
             : "AI projde nové veřejné zakázky v celé ČR a vybere ty, kde máš reálnou šanci."}
         </p>
-        {tab !== "board" && tab !== "today" && (
+        {tab !== "pro" && tab !== "board" && tab !== "today" && (
         <div className="sources">
           <span>
             <span className="live" aria-hidden="true" />
@@ -653,7 +658,7 @@ export default function Home() {
           </span>
           {prefs.slovakia && (
             <span>
-              <b>Slovensko:</b> TED
+              <b>Slovensko:</b> TED, výběr ÚVO
             </span>
           )}
           {server.profily && <span className="muted">aktualizováno {new Date(server.profily.updated).toLocaleDateString("cs-CZ")}</span>}
@@ -669,6 +674,7 @@ export default function Home() {
           </aside>
         )}
         <div className="content">
+          {tab==="pro" && ready && <Pro tenders={Array.from(new Map([...Object.values(marked), ...loadResults()].map(t=>[t.id,t])).values())} open={setDetail} />}
           {tab === "today" && <DataStrip open={() => setSettings(true)} />}
           {tab === "today" && (
             <TodayTab
@@ -738,7 +744,7 @@ export default function Home() {
       {detail && (
         <Detail
           t={marked[detail.id] ?? detail}
-          profile={form.profile}
+          profile={scoreInput(form)}
           keywords={form.keywords}
           status={statuses[detail.id] ?? "new"}
           setStatus={setStatus}
@@ -783,7 +789,7 @@ export default function Home() {
 }
 
 // na mobilu se celé názvy nevejdou do jednoho řádku
-const TAB_SHORT: Record<Tab, string> = { today: "Dnes", search: "Zakázky", board: "Moje", market: "Trh", watch: "Hlídání" };
+const TAB_SHORT: Record<Tab, string> = { today: "Dnes", search: "Zakázky", board: "Moje", market: "Trh", pro:"PRO", watch: "Hlídání" };
 
 const VERSION = process.env.APP_VERSION;
 
@@ -936,7 +942,7 @@ function Settings(props: {
           />
           <span>
             <b>Slovenská republika</b>
-            <span>Volitelně: TED (zakázky nad evropským limitem). Platí pro hledání, průzkum trhu i profil konkurenta.</span>
+            <span>TED pro hledání, průzkum trhu i profil konkurenta. Hledání navíc používá importované vestníky ÚVO SR.</span>
           </span>
         </label>
 
@@ -1003,6 +1009,7 @@ const HEADINGS: Record<Tab, string> = {
   search: "Zakázky, které sedí na tvou nabídku",
   board: "Moje zakázky",
   market: "Průzkum trhu",
+  pro:"TenderRadar PRO",
   watch: "Hlídání e-mailem",
 };
 
@@ -1100,9 +1107,19 @@ function ProfileForm(props: { form: Form; setForm: (f: Form) => void; tab: Tab; 
           <label>
             Klíčová slova <span className="hint">– oddělit čárkou</span>
           </label>
+          <label>Firemní zadání pro AI</label>
+          <textarea placeholder="Produkty, partneři, regiony, certifikace, kapacita a zájem o subdodávky…" value={form.strategy??""} onChange={e=>setForm({...form,strategy:e.target.value})} />
+          <label>Hledané výrazy</label>
           <input value={form.keywords} onChange={(e) => setForm({ ...form, keywords: e.target.value })} />
         </>
       )}
+      {tab!=="market" && <>
+        <label>Vyloučit fráze (odděl čárkou)</label>
+        <input placeholder="fyzická ostraha, stavební práce" value={form.exclude??""} onChange={e=>setForm({...form,exclude:e.target.value})}/>
+        <div className="row">{(["floor","ceiling"] as const).map(k=><div key={k}><label>{k==="floor"?"Od":"Do"} Kč</label>
+        <input type="number" min="0" value={form[k]??""} onChange={e=>setForm({...form,[k]:Math.max(0,+e.target.value)||undefined})}/></div>)}</div>
+        <p className="hint">Neznámé částky a jiné měny zůstávají ve výsledcích.</p>
+      </>}
       <div className="row">
         {access.edit && (
           <div>
@@ -1230,7 +1247,7 @@ function SearchTab(props: {
     setError("");
     setWarnings([]);
     try {
-      const known = loadScores(form.profile);
+      const known = loadScores(scoreInput(form));
       setProgress({});
       const data = await Promise.all(
         (["open", "upcoming"] as const).map(async (mode) => {
@@ -1269,7 +1286,7 @@ function SearchTab(props: {
           };
         }),
       );
-      saveScores(form.profile, Object.assign({}, ...data.map((d) => d.newScores)));
+      saveScores(scoreInput(form), Object.assign({}, ...data.map((d) => d.newScores)));
       const all = data.flatMap((d) => d.results).sort((a, b) => b.score - a.score);
       // co přibylo od minulého hledání
       const before = new Set(load<ScoredTender[]>("zr-results", []).map((r) => r.id));
@@ -1303,21 +1320,34 @@ function SearchTab(props: {
       : [...results, ...Object.values(marked).filter((m) => !results.some((r) => r.id === m.id))].filter(
           (r) => statuses[r.id] === filter,
         );
-  const q = norm(query.trim());
+  const q = query.trim();
+  const [similar,setSimilar]=useState("");
+  const [learn,setLearn]=useState(false);
+  const [partialOnly,setPartialOnly]=useState(false);
+  const refTender=marked[similar]??results.find(x=>x.id===similar);
+  const refWords=refTender?signature(refTender):null;
+  const ranks=new Map<string,number>();
+  if(refWords)for(const t of pool)ranks.set(t.id,similarity(refWords,signature(t)));
+  if(learn&&!refWords&&sort==="score"){
+    const adjust=feedback(Object.values(marked).map(t=>({t,status:statuses[t.id]})));
+    for(const t of pool)ranks.set(t.id,t.score<0?t.score:t.score+adjust(t));
+  }
   const areaScope = useContext(AreasCtx);
   const shown = pool
     .filter((r) => source === "all" || r.source === source)
     .filter((r) => region === "all" || r.region === region || (region === "neznámý" && !r.region))
     .filter((r) => VALUES[value].test(r.value))
-    .filter((r) => !q || norm(`${r.title} ${r.buyer} ${r.product} ${r.reason} ${areasOf(r, areaScope).join(" ")}`).includes(q))
-    .sort(CMP[sort]);
+    .filter(r=>!q || queryMatch([r.title,r.description,r.buyer,r.product,r.reason,...r.cpv,...areasOf(r,areaScope)].join(" "),q))
+    .filter(r=>!partialOnly||/subdod|partner|dílčí|část plnění|poddod|časť zákazky/i.test(r.reason+" "+r.description))
+    .filter(r=>!refWords || (r.id!==similar && ranks.get(r.id)!>0))
+    .sort((a,b)=>refWords || (learn&&sort==="score") ? ranks.get(b.id)!-ranks.get(a.id)! : CMP[sort](a,b));
   const count = (s: Status) => Object.values(statuses).filter((x) => x === s).length;
   // nové od poslední návštěvy nahoru (jen ve „Vše“), uvnitř skupin platí zvolené řazení
-  const isNew = (t: ScoredTender) => filter === "all" && isNewSince(t, since, fresh);
+  const isNew = (t: ScoredTender) => !refWords && filter === "all" && isNewSince(t, since, fresh);
   // „Sedí“ (75+) nahoře, „Možná“ (pod 75) sbalené pod nimi – jen při řazení podle skóre ve „Vše“.
   // Nehodnocené (bez AI) zůstávají nahoře, ať nezapadnou.
   const isMaybe = (t: ScoredTender) => t.score >= 0 && t.score < 75;
-  const split = sort === "score" && filter === "all" && shown.some(isMaybe) && shown.some((t) => !isMaybe(t));
+  const split = !refWords && sort === "score" && filter === "all" && shown.some(isMaybe) && shown.some((t) => !isMaybe(t));
   const strong = split ? shown.filter((t) => !isMaybe(t)) : shown;
   const maybe = split ? shown.filter(isMaybe) : [];
   const newer = strong.filter(isNew);
@@ -1378,10 +1408,10 @@ function SearchTab(props: {
   }, []);
   const sources = [...new Set(results.map((r) => r.source))];
   const narrowed = Boolean(q) || source !== "all" || region !== "all" || value !== "all";
-  const active = [q, source !== "all", region !== "all", value !== "all"].filter(Boolean).length;
+  const active = [q,similar,learn,partialOnly, source !== "all", region !== "all", value !== "all"].filter(Boolean).length;
   const [sheet, setSheet] = useState(false);
   const clearFilter = () => {
-    setQuery("");
+    setQuery(""); setSimilar(""); setLearn(false);setPartialOnly(false);
     setSource("all");
     setRegion("all");
     setValue("all");
@@ -1545,10 +1575,16 @@ function SearchTab(props: {
             <input
               type="search"
               className="find"
-              placeholder="Hledat v názvu, zadavateli…"
+              placeholder='Výraz, "přesná fráze", -vyloučit…'
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
+            <label><input type="checkbox" checked={partialOnly} onChange={e=>setPartialOnly(e.target.checked)}/> Zmínky o subdodávkách a dílčím plnění</label>
+            <label><input type="checkbox" checked={learn} onChange={e=>setLearn(e.target.checked)}/> Při řazení podle skóre zohlednit výhry, přípravy a odmítnutí</label>
+            <select aria-label="Podobné zakázky" value={similar} onChange={e=>setSimilar(e.target.value)}>
+              <option value="">Najít podobné ve výsledcích…</option>
+              {Array.from(new Map([...Object.values(marked),...results].map(t=>[t.id,t])).values()).map(t=><option key={t.id} value={t.id}>{statuses[t.id]==="won"?"Vyhráno • ":""}{t.title.slice(0,95)}</option>)}
+            </select>
             {sources.length > 1 && (
               <select value={source} onChange={(e) => setSource(e.target.value)}>
                 <option value="all">Všechny zdroje</option>
@@ -4431,7 +4467,7 @@ function WatchTab(props: {
   };
 
   const addCurrent = () => {
-    const p: WatchedProfile = { name: form.name, profile: form.profile, keywords: form.keywords, cpv: form.cpv, minScore: 75, watch: true };
+    const p: WatchedProfile = { ...form, slovakia: load<Prefs>("zr-prefs", {} as Prefs).slovakia, minScore: 75, watch: true };
     store([...profiles.filter((x) => x.name !== p.name), p]);
   };
 

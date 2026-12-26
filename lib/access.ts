@@ -31,11 +31,11 @@ export async function setAccess(name: string, access: Access) {
 export const allowedPresets = (a: Access) => PRESETS.filter((p) => !a.presets || a.presets.includes(p.name));
 
 /** Smí uživatel hledat s tímto zadáním? Jen povolené oblasti; bez práva úprav přesně jejich text. */
-export function allowedForm(a: Access, f: { name?: string; profile?: string; keywords?: string; cpv?: string }) {
+export function allowedForm(a: Access, f: { strategy?:string; name?: string; profile?: string; keywords?: string; cpv?: string }) {
   if (!a.presets && a.edit) return true;
   const names = selectedPresets(f.name ?? "");
   if (!names.length || (a.presets && names.some((n) => !a.presets!.includes(n)))) return false;
   if (a.edit) return true;
   const c = combine(PRESETS.map((p) => p.name).filter((n) => names.includes(n)));
-  return c.profile === f.profile && c.keywords === f.keywords && c.cpv === f.cpv;
+  return !f.strategy && c.profile === f.profile && c.keywords === f.keywords && c.cpv === f.cpv;
 }

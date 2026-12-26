@@ -1,3 +1,4 @@
+import {xlsxText} from "./extract";
 import { unzipSync } from "fflate";
 import { profilyRow } from "./sources/profily";
 import type { Tender } from "./types";
@@ -60,7 +61,7 @@ async function fromPage(pageUrl: string): Promise<DocRef[]> {
   const html = await res.text();
   const links = [...html.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)]
     .map(([, href, label]) => ({ href: decode(href), label: label.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() }))
-    .filter(({ href, label }) => /document_download|\.pdf($|\?)|\.docx?($|\?)|stahovani-dokumentu|\/file\?/i.test(href) || /\.(pdf|docx?)$/i.test(label));
+    .filter(({ href, label }) => /document_download|\.pdf($|\?)|\.xlsx?($|\?)|\.docx?($|\?)|stahovani-dokumentu|\/file\?/i.test(href) || /\.(pdf|docx?|xlsx)$/i.test(label));
   return links.map(({ href, label }) => ({ url: new URL(href, pageUrl).href, type: label }));
 }
 
@@ -131,21 +132,24 @@ const nameRank = (name: string) => {
 };
 
 /** Soubor → dokument pro AI. PDF jde celé (Claude ho čte i s tabulkami), z Wordu text, ZIP rozbalí. */
-export function toDocs(name: string, type: string, bytes: Uint8Array): Doc[] {
+export function toDocs(name: string, type: string, bytes: Uint8Array,depth=0): Doc[] {
+  if(depth>2)return [];
   const head = new TextDecoder().decode(bytes.slice(0, 5));
   if (head.startsWith("%PDF")) return [{ name, type, pdf: Buffer.from(bytes).toString("base64") }];
   if (head.startsWith("PK")) {
     let files: Record<string, Uint8Array>;
     try {
-      files = unzipSync(bytes);
+      let total=0;
+      files = unzipSync(bytes,{filter:f=>(total+=f.originalSize)<=50000000});
     } catch {
       return [];
     }
+    if(files["xl/workbook.xml"])return [{name,type,text:xlsxText(files).slice(0,MAX_TEXT)}];
     if (files["word/document.xml"]) return [{ name, type, text: docxText(bytes).slice(0, MAX_TEXT) }];
     // ZIP s více dokumenty: vzít PDF a Wordy uvnitř
     return Object.entries(files)
-      .filter(([n]) => /\.(pdf|docx)$/i.test(n) && !n.startsWith("__MACOSX"))
-      .flatMap(([n, b]) => toDocs(zipName(n).split("/").pop()!, type, b))
+      .filter(([n]) => /\.(pdf|docx|xlsx)$/i.test(n) && !n.startsWith("__MACOSX"))
+      .flatMap(([n, b]) => toDocs(zipName(n).split("/").pop()!, type, b,depth+1))
       .sort((a, b) => nameRank(a.name) - nameRank(b.name));
   }
   return [];
@@ -236,7 +240,7 @@ async function fetchDocsFresh(t: Tender): Promise<DocReport> {
       if (!got || got === "big" || got === "busy") continue;
       const name = nameOf(got.res, ref);
       const inside = toDocs(name, ref.type, got.bytes);
-      if (!inside.length) skipped.push({ name, why: "soubor se nepodařilo přečíst (jiný formát než PDF, Word nebo ZIP)" });
+      if (!inside.length) skipped.push({ name, why: "soubor se nepodařilo přečíst (jiný formát než PDF, Word, Excel nebo ZIP)" });
       for (const d of inside) {
         if (isTemplate(d.name)) {
           templates.push(d);

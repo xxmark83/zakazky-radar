@@ -1,3 +1,4 @@
+import {warm} from "@/lib/feeds";
 import { parseCpv, splitList } from "@/lib/search";
 import { isvzAwards, isvzInfo, mergeAwards } from "@/lib/sources/isvz";
 import { smlouvyAwards, smlouvyInfo } from "@/lib/sources/smlouvy";
@@ -7,6 +8,7 @@ export const maxDuration = 120;
 
 // Průzkum trhu: kdo a za kolik vyhrál podobné zakázky.
 export async function POST(req: Request) {
+  await warm("isvz-vysledky","smlouvy-it");
   const body = await req.json();
   const days = Math.min(Math.max(Number(body.days) || 730, 30), 1825);
   try {

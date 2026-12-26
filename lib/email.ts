@@ -174,3 +174,8 @@ export async function sendPlain(subject: string, text: string) {
   const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
   await send(subject, `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:560px"><h2 style="margin:0 0 8px">${esc(subject)}</h2><p>${esc(text)}</p><p style="color:#666;font-size:13px">Pokud jsi to nebyl ty, změň heslo a v Nastavení → Zabezpečení odhlas ostatní zařízení.</p></div>`);
 }
+
+export function sendRenewals(lines:string[]){
+ const esc=(s:string)=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+ return send("TenderRadar PRO – končící smlouvy ("+lines.length+")","<h2>Prověř obnovu plnění</h2>"+lines.map(l=>"<p>"+esc(l)+"</p>").join("")+"Před dalším krokem ověř dodatky a novější smlouvy.");
+}

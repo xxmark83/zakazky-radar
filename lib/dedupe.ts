@@ -19,6 +19,7 @@ function sameBuyer(a: string, b: string) {
 // (doména profilu bez „www“ a „sluzby“ – tentýž profil mívá několik adres). Id z profilů = „pz-<adresa profilu>#<číslo>“.
 // Čísla z různých systémů se porovnat nedají, proto jen v rámci jedné domény.
 export function evidence(t: Pick<Tender, "id">): { system: string; code: string } | null {
+  if (/^uvo-\d+$/.test(t.id)) return { system: "uvo.gov.sk", code: t.id.slice(4) };
   const m = t.id.match(/^pz-(https?:\/\/[^#]+)#([^#]+)$/);
   if (!m) return null;
   try {
@@ -46,7 +47,7 @@ export function cluster(tenders: Tender[]): Tender[][] {
     const e = evidence(t);
     // skupina se stejným zadavatelem, která v systému tohoto záznamu nemá jiné číslo
     const fits = (x: { ev: Map<string, string> }) => !e || !x.ev.has(e.system) || x.ev.get(e.system) === e.code;
-    const same = groups.filter((x) => x.buyers.some((b) => sameBuyer(b, buyer)));
+    const same = groups.filter((x) => (x.members[0].country ?? "CZ") === (t.country ?? "CZ") && x.buyers.some((b) => sameBuyer(b, buyer)));
     // záznam s číslem jde nejdřív ke skupině se stejným číslem, teprve pak k té bez čísla z jeho systému
     const g = (e && same.find((x) => x.ev.get(e.system) === e.code)) || same.find(fits);
     if (g) {
@@ -66,7 +67,7 @@ export function cluster(tenders: Tender[]): Tender[][] {
 export function related(clusters: Tender[][]): Map<Tender[], { code: string; published: string | null }[]> {
   const byName = new Map<string, Tender[][]>();
   for (const c of clusters) {
-    const k = `${bare(c[0].title)}|${bare(c[0].buyer)}`;
+    const k = `${c[0].country ?? "CZ"}|${bare(c[0].title)}|${bare(c[0].buyer)}`;
     byName.set(k, [...(byName.get(k) ?? []), c]);
   }
   const out = new Map<Tender[], { code: string; published: string | null }[]>();
@@ -112,7 +113,7 @@ const field = (s: string) => createHash("sha1").update(s).digest("hex").slice(0,
  */
 export const canonFields = (t: Tender) => {
   const e = evidence(t);
-  return [field(`i:${t.id}`), field(`k:${bare(t.title)}|${bare(t.buyer)}${e ? `|${evKey(e)}` : ""}`)];
+  return [field(`i:${t.id}`), field(`k:${t.country === "SK" ? "sk:" : ""}${bare(t.title)}|${bare(t.buyer)}${e ? `|${evKey(e)}` : ""}`)];
 };
 
 /**

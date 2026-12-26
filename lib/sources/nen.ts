@@ -1,3 +1,4 @@
+import { conceptPhrase } from "../concepts";
 import type { Tender } from "../types";
 
 // NEN (Národní elektronický nástroj, nen.nipez.cz) – státní nástroj, kde zadávají ministerstva, kraje,
@@ -39,7 +40,7 @@ const ALWAYS = ["informační systém", "aplikac", "software"];
 const MAX_TERMS = 50;
 export const terms = (keywords: string[]) => {
   const words = keywords
-    .flatMap((k) => k.split(/\s+/))
+    .flatMap((k) => conceptPhrase(k) ? [k.trim()] : k.split(/\s+/))
     .filter((w) => w.length >= 3 && !STOP.has(w.toLowerCase()))
     .map((w) => (w.length >= 8 ? w.slice(0, -2) : w).toLowerCase());
   // víc oblastí najednou = víc slov; NEN se ptáme postupně, 24 slov se vejde do limitu hledání.

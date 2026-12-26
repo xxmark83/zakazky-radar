@@ -1,5 +1,6 @@
 import { allowedPresets, accessFor } from "./access";
 import { hlidacGet } from "./hlidac-api";
+import { expand } from "./discovery";
 import { terms } from "./buyer";
 import { PRESETS } from "./presets";
 import { smlouvyBySubject, smlouvyInfo } from "./sources/smlouvy";
@@ -42,10 +43,14 @@ export type SignedContract = {
 
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 // kmeny klíčových slov každé oblasti (stejné jako u historie zadavatele)
-const AREA_TERMS = Object.fromEntries(PRESETS.map((p) => [p.name, terms(p.keywords)]));
+const AREA_TERMS = Object.fromEntries(PRESETS.map((p) => [p.name, terms(...p.keywords.split(","))]));
+const AREA_PHRASES = Object.fromEntries(PRESETS.map(p=>{
+  const words=p.keywords.split(",").map(s=>s.trim());
+  return [p.name,expand(words).filter(s=>!words.includes(s)).map(s=>" "+norm(s)+" ")];
+}));
 export function areasOf(title: string) {
   const f = ` ${norm(title)} `;
-  return PRESETS.filter((p) => AREA_TERMS[p.name].some((w) => (w.length <= 3 ? f.includes(` ${w} `) : f.includes(w)))).map((p) => p.name);
+  return PRESETS.filter((p) => AREA_PHRASES[p.name].some((phrase:string)=>f.includes(phrase)) || AREA_TERMS[p.name].some((w) => (w.length <= 3 ? f.includes(` ${w} `) : f.includes(w)))).map((p) => p.name);
 }
 export const passes = (w: Watched, c: SignedContract) => w.filter === "all" || c.areas.some((a) => w.filter.includes(a));
 

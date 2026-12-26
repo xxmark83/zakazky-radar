@@ -7,6 +7,9 @@ export const maxDuration = 300;
 // s ?stream=1 posílá průběh po řádcích (NDJSON): zdroje, AI dávky a nakonec výsledek
 export async function POST(req: Request) {
   const body = (await req.json()) as SearchRequest & { name?: string };
+  if(typeof body.keywords!=="string"||typeof body.profile!=="string"||typeof body.cpv!=="string"||typeof (body.exclude??"")!=="string"||typeof (body.strategy??"")!=="string" ||
+    [body.ceiling,body.floor].some(v=>v!=null&&(!Number.isFinite(v)||v<0)) || (body.floor&&body.ceiling&&body.floor>body.ceiling))
+    return Response.json({error:"Zkontroluj profil a cenové rozmezí."},{status:400});
   if (!allowedForm(await accessFor(), body)) {
     return Response.json({ error: "Tuto oblast hledání nemáš povolenou. Vyber jinou v „Co hledáš“." }, { status: 403 });
   }

@@ -1,0 +1,227 @@
+.pro {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.pr-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.pr-toolbar,
+.pr-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pr-bar {
+  padding: 5px;
+  border-radius: 16px;
+  background: var(--soft);
+}
+.pr-bar button {
+  flex: auto;
+  border: none;
+  background: transparent;
+}
+:root .pro .pr-bar button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.pr-card {
+  padding: clamp(14px, 2.4vw, 27px);
+  background: var(--card);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  min-width: 0;
+}
+.pr-card h2,
+.pr-card h3,
+.pr-card p {
+  margin: 0;
+}
+.pro h2 {
+  font-size: 22px;
+}
+.pro h3 {
+  font-size: 18px;
+  line-height: 1.35;
+  margin: 5px 0 10px;
+}
+.pro p,
+.pro small {
+  font-size: 14px;
+  color: var(--muted);
+}
+.pro button,
+.pro input,
+.pro select,
+.pro textarea {
+  max-width: 100%;
+  min-width: 0;
+}
+.pro button {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 9px 13px;
+  font-size: 14px;
+}
+.pro button:not(.primary):not([aria-pressed]) {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 10px;
+}
+.pro button:hover {
+  filter: brightness(0.93);
+}
+.pro label {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 14px;
+}
+.pro label:has(input[type="checkbox"]) {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+.pro input[type="checkbox"] {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.pro input:not([type="checkbox"]),
+.pro select,
+.pro textarea {
+  width: 100%;
+  margin: 0;
+  min-height: 42px;
+}
+.pr-grid,
+.pr-kpi {
+  display: grid;
+  gap: 12px;
+  align-items: end;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+}
+.pr-kpi > div {
+  background: var(--soft);
+  border-radius: 12px;
+  padding: 14px;
+  font-size: 14px;
+}
+.pr-kpi b,
+.pr-end b {
+  display: block;
+  font-size: 21px;
+  letter-spacing: -0.03em;
+}
+.pr-renew {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 20px;
+  align-items: center;
+}
+.pr-renew p {
+  margin: 9px 0;
+}
+.pr-end {
+  text-align: right;
+  border-left: 1px solid var(--line);
+  padding-left: 22px;
+}
+.pro summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.pr-print {
+  display: none;
+}
+@media (max-width: 680px) {
+  .pr-renew {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pr-end {
+    padding: 12px 0 0;
+    text-align: left;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .pr-bar button {
+    font-size: 13px;
+    padding: 8px;
+  }
+  .tabs button {
+    min-width: 0;
+  }
+}
+@media print {
+  body:has(> .pr-print) > :not(.pr-print) {
+    display: none !important;
+  }
+  .pr-print {
+    display: block !important;
+    background: white !important;
+    color: black !important;
+  }
+  .pr-print p {
+    white-space: pre-wrap;
+    padding: 6px;
+    color: black !important;
+  }
+  .pr-print h2 {
+    padding: 10px 0;
+    color: black !important;
+  }
+}
+
+.pr-windows {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+:root .pro .pr-windows button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.pr-windows b {
+  display: block;
+  font-size: 23px;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+:root .pro .pr-windows button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+@media (max-width: 850px) {
+  .pr-windows {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 420px) {
+  :root .pro .pr-windows button {
+    padding: 6px;
+    font-size: 12px;
+  }
+  .pr-windows b {
+    font-size: 19px;
+  }
+}
