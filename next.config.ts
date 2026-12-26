@@ -6,6 +6,9 @@ const nextConfig: NextConfig = {
   env: { APP_VERSION: pkg.version },
   // zakázky z profilů zadavatelů (plní GitHub Actions, scripts/crawl.mjs) čteme za běhu ze souboru
   outputFileTracingIncludes: { "/api/**": ["./data/signals.json", "./data/attachments.json", "./data/crz.json", "./data/uvo.json", "./data/profily.json", "./data/vhodne.json", "./data/isvz-vysledky.json", "./data/isvz-dns.json", "./data/smlouvy-it.json"], "/api/guide/**": ["./guide/**"] },
+  async redirects() {
+    return [{ source: "/favicon.ico", destination: "/icon.svg", permanent: false }];
+  },
   // bezpečnostní hlavičky: žádné vkládání do cizích rámů, skripty a data jen z vlastní domény,
   // žádný přístup ke kameře/mikrofonu/poloze. Inline skripty potřebuje Next.js a nastavení vzhledu.
   async headers() {

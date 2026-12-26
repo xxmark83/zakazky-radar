@@ -162,7 +162,7 @@ export function matchEvidence(requirement: string, text: string) {
     if (words.length && words.every((w) => hay.includes(w)))
       result.push({
         page: [page, ...(part.match(/\[[A-Z]+\d+\]/g) ?? [])].filter(Boolean).join(" "),
-        text: part.slice(0, 600),
+        text: part.replace(/\[[A-Z]+\d+\]\s*/g, "").slice(0, 600),
       });
     if (result.length >= 10) break;
   }

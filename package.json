@@ -20,7 +20,7 @@
     "@upstash/redis": "^1.41.0",
     "fast-xml-parser": "^5.12.2",
     "fflate": "^0.8.3",
-    "next": "16.4.4",
+    "next": "16.5.3",
     "pdfjs-dist": "6.5.438",
     "postgres": "^4.3.0",
     "qrcode-generator": "^2.0.4",
