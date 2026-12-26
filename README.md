@@ -1,5 +1,7 @@
 # Zakázky radar
 
+**[TenderRadar PRO](./PRO.md)** přidává obnovy licencí, slovenské zdroje, obchodní případy, CyberQuote a TrustDesk. Otevři záložku PRO nebo cestu `/?pro=1`.
+
 Stáhne české veřejné zakázky z bezplatných zdrojů a AI (Claude) ohodnotí 0–100,
 jak sedí na moji nabídku (Kotva CRM, vzdělávací portál…).
 

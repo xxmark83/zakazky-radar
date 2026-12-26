@@ -1,3 +1,4 @@
+import {warm} from "@/lib/feeds";
 import { accessFor, allowedForm } from "@/lib/access";
 import { calendarKey } from "@/lib/session";
 import { currentUser, users } from "@/lib/users";
@@ -9,6 +10,7 @@ export async function GET(req: Request) {
   if (req.headers.get("x-zr-setup") === "1") {
     return Response.json({ db: true, mustSetup2fa: true, user: (await currentUser()).name, multi: users().length > 1 });
   }
+  await warm("profily", "vhodne");
   const state = await getState();
   const [marked, kept, spend] = state.db ? await Promise.all([getMarkedTenders(), getKept(), getSpend()]) : [[], null, null];
   return Response.json({

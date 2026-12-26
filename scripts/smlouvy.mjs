@@ -10,7 +10,7 @@ import { Readable } from "node:stream";
 
 const OUT = "data/smlouvy-it.json";
 const UA = "zakazky-radar (verejne zakazky, kontakt pres GitHub xxmark83)";
-const KEEP_MONTHS = 24;
+const KEEP_MONTHS = 60;
 // slova v předmětu smlouvy, podle kterých poznáme IT (malými písmeny, bez diakritiky)
 const IT = [
   "crm",
@@ -41,7 +41,7 @@ const IT = [
   "kyberbezpec",
   "nis2",
   "siem",
-  "antivir",
+  "antivir", "eset", "fortigate", "fortinet", "bitdefender", "crowdstrike", "sentinelone", "sophos", "withsecure", "trellix", "kaspersky", "defender for endpoint", "scorm", "moodle",
   "firewall",
   "penetracni",
   "zranitelnost",
@@ -58,20 +58,22 @@ const tag = (x, name) => {
 };
 
 function contract(z) {
-  if (tag(z, "platnyZaznam") === "0") return null;
+  const removed = {id: "rs-"+tag(z,"idSmlouvy"), version:Number(tag(z,"idVerze")), removed:true};
+  if (tag(z, "platnyZaznam") === "0") return removed;
   const subject = tag(z, "predmet");
   const f = ` ${fold(subject)} `;
-  if (!IT.some((w) => f.includes(w))) return null;
+  if (!IT.some((w) => f.includes(w))) return removed;
   const buyer = z.match(/<subjekt>([\s\S]*?)<\/subjekt>/)?.[1] ?? "";
   const parties = [...z.matchAll(/<smluvniStrana>([\s\S]*?)<\/smluvniStrana>/g)]
     .map((m) => ({ name: tag(m[1], "nazev"), ico: tag(m[1], "ico") }))
     .filter((p) => p.ico && p.name); // bez IČO = fyzická osoba, neukládáme
-  if (!parties.length) return null;
+  if (!parties.length) return removed;
   const value = Number(tag(z, "hodnotaBezDph")) || (Number(tag(z, "hodnotaVcetneDph")) || 0) / 1.21 || null;
   return {
     id: `rs-${tag(z, "idSmlouvy")}`,
     version: Number(tag(z, "idVerze")) || 0,
-    title: subject.slice(0, 300),
+    title: subject.slice(0, 600),
+    basis: tag(z,"hodnotaBezDph") ? "net" : "estimated",
     buyer: tag(buyer, "nazev"),
     buyerIco: tag(buyer, "ico") || null,
     published: tag(z, "datumUzavreni") || tag(z, "casZverejneni").slice(0, 10) || null,
@@ -100,7 +102,7 @@ async function dump(url) {
       buf = buf.slice(end + 9);
       n++;
       const c = contract(z);
-      if (c) rows.push(c);
+      if (c && (!c.removed || merged.has(c.id))) rows.push(c);
     }
   }
   console.log(`${url}: ${n} smluv, ${rows.length} z IT`);
@@ -137,7 +139,7 @@ for (const url of urls) {
 const cutoff = new Date();
 cutoff.setUTCMonth(cutoff.getUTCMonth() - KEEP_MONTHS);
 const contracts = [...merged.values()]
-  .filter((c) => !c.published || c.published >= cutoff.toISOString().slice(0, 10))
+  .filter((c) => !c.removed && (!c.published || c.published >= cutoff.toISOString().slice(0, 10) || [...c.title.matchAll(/\b20\d{2}\b/g)].some(m=>Number(m[0])>=new Date().getUTCFullYear())))
   .sort((a, b) => (b.published ?? "").localeCompare(a.published ?? ""));
 writeFileSync(OUT, JSON.stringify({ updated: new Date().toISOString(), contracts }));
 console.log(`Hotovo: ${contracts.length} smluv z IT za posledních ${KEEP_MONTHS} měsíců`);

@@ -10,5 +10,5 @@ export async function aiBudget(): Promise<{ spent: number; budget: number; left:
   const spent = (await getSpend()) ?? 0;
   return { spent, budget, left: spent < budget };
 }
-export const aiBudgetLeft = async () => (await aiBudget().catch(() => ({ left: true }))).left;
+export const aiBudgetLeft = async () => (await aiBudget().catch(() => ({ left: false }))).left;
 export const BUDGET_ERROR = "Měsíční limit za AI je vyčerpaný. Zvyš ho v Nastavení → AI a data, nebo počkej na další měsíc.";

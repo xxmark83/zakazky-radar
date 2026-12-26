@@ -1,4 +1,5 @@
-import { matcher } from "./match";
+import { expand } from "./discovery";
+import { bare, matcher } from "./match";
 import type { Profile } from "./types";
 
 export const PRESETS: Profile[] = [
@@ -64,7 +65,16 @@ export const PRESET_SHORT: Record<string, string> = {
 
 // Štítek na zakázce: do kterých oblastí patří. Rozhodují klíčová slova oblasti v názvu; když v názvu žádné není,
 // zkusí se popis a nakonec oblast, kterou u zakázky uvedla AI. Prázdný výsledek = zakázku našlo jen obecné IT heslo nebo CPV.
-const AREA_HIT = PRESETS.map((p) => ({ name: p.name, hit: matcher(p.keywords.split(","), false) }));
+const AREA_HIT = PRESETS.map((p) => {
+  const words = p.keywords.split(",").map((s) => s.trim());
+  const base = matcher(words, false);
+  const also = expand(words).filter((s) => !words.includes(s)).map((s) => " " + bare(s) + " ");
+  return { name: p.name, hit(text: string) {
+    if (base(text)) return true;
+    const value = " " + bare(text) + " ";
+    return also.some((phrase) => value.includes(phrase));
+  }};
+});
 export function areasOf(t: { title: string; description?: string; product?: string }, allowed?: string[] | null): string[] {
   const list = AREA_HIT.filter((a) => !allowed || allowed.includes(a.name));
   const by = (text: string) => list.filter((a) => a.hit(text)).map((a) => a.name);

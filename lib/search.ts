@@ -1,3 +1,8 @@
+import {fetchPlans} from "./sources/plans";
+import {attachments} from "./attachments";
+import {warm} from "@/lib/feeds";
+import { fetchUvo } from "./sources/uvo";
+import { expand, fits, scoreInput } from "./discovery";
 import { fetchHlidac } from "./sources/hlidac";
 import { fetchNen } from "./sources/nen";
 import { fetchDns } from "./sources/dns";
@@ -42,24 +47,29 @@ export type SearchProgress =
   | { step: "batch"; done: number; all: number };
 
 export async function runSearch(body: SearchRequest, onProgress?: (p: SearchProgress) => void): Promise<SearchResult> {
+  await warm("profily","vhodne","isvz-dns");
   const days = Math.min(Math.max(Number(body.days) || 30, 1), 365);
   const cpv = parseCpv(body.cpv);
-  const keywords = splitList(body.keywords);
+  const keywords = expand(splitList(body.keywords));
   const kind = body.mode === "upcoming" ? "upcoming" : "open";
   const warnings: string[] = [];
 
   // NEN nemá předběžná oznámení, hledá se jen u otevřených zakázek
+  const pages=kind==="open"?await attachments():undefined;
   const sources: [string, Promise<Tender[]>][] = [
+    ...(kind==="upcoming"?[["Plány",fetchPlans(keywords,cpv,Boolean(body.slovakia),days)] as [string,Promise<Tender[]>]]:[]),
+    ...(body.slovakia ? [["ÚVO",fetchUvo(keywords,cpv,kind,days)] as [string,Promise<Tender[]>]] : []),
     ["TED", (kind === "upcoming" ? fetchTedUpcoming : fetchTedOpen)({ cpv, keywords, days, countries: body.slovakia ? ["CZE", "SVK"] : ["CZE"] })],
     ["NEN", kind === "open" ? fetchNen({ keywords, budgetMs: body.nenBudgetMs }) : Promise.resolve([])],
     ["Hlídač státu", fetchHlidac({ keywords, days, kind })],
-    ["Profily zadavatelů", Promise.resolve(kind === "open" ? fetchProfily({ keywords, cpv, days }) : [])],
+    ["Profily zadavatelů", Promise.resolve(kind === "open" ? fetchProfily({ keywords, cpv, days, pages }) : [])],
     // DNS běží roky, takže se nefiltrují podle data zveřejnění
     ["DNS", Promise.resolve(kind === "open" ? fetchDns({ keywords, cpv }) : [])],
   ];
   // stažená data profilů starší než 30 hodin = noční sběr neproběhl; výsledek z nich je jen částečný
   const pi = kind === "open" ? profilyInfo() : null;
   const staleProfily = pi && Date.now() - Date.parse(pi.updated) > 30 * 3600_000 ? `data jsou z ${new Date(pi.updated).toLocaleDateString("cs-CZ")}, noční sběr od té doby neproběhl` : undefined;
+  if(pi?.priorityStale)warnings.push("Profily starší než 48 h ve sledovaném výběru: "+pi.priorityStale);
   const partialOf = (name: string, list: Tender[]) => (list as Tender[] & { partial?: string }).partial ?? (name === "Profily zadavatelů" ? staleProfily : undefined);
   const settled = await Promise.allSettled(
     sources.map(([name, p]) =>
@@ -93,13 +103,14 @@ export async function runSearch(body: SearchRequest, onProgress?: (p: SearchProg
   // Stejná zakázka bývá ve více zdrojích (TED, NEN i profil zadavatele): záznamy se spojí do jednoho
   // a zakázka si drží id, pod kterým se ukázala poprvé (lib/dedupe.ts).
   const today = new Date().toISOString().slice(0, 10);
-  const clusters = cluster(tenders.filter((t) => !t.deadline || t.deadline >= today));
+  const clusters = cluster(tenders.filter((t) => (!t.deadline || t.deadline >= today)));
   const canon = await getCanon([...new Set(clusters.flat().flatMap(canonFields))]).catch(() => ({}));
-  const { tenders: open, save } = assignIds(clusters, canon);
+  const { tenders: merged, save } = assignIds(clusters, canon);
+  const open=merged.filter(t=>fits(t,body));
   await saveCanon(save).catch(() => {});
 
   // co už AI s tímto profilem hodnotila (v prohlížeči nebo v databázi), se znovu neposílá
-  const key = profileKey(body.profile);
+  const key = profileKey(scoreInput(body));
   const saved: Record<string, Score> = await getScores(key, open.map((t) => t.id)).catch(() => ({}));
   // paměť prohlížeče má přednost, ale údaj „r“ (s čím AI hodnotila) si bere z databáze, když ho sama nemá
   const known: Record<string, Score> = { ...saved };
@@ -122,7 +133,7 @@ export async function runSearch(body: SearchRequest, onProgress?: (p: SearchProg
   } else if (noAi) {
     if (fresh.length) warnings.push(`Měsíční limit za AI je vyčerpaný – ${fresh.length} nových zakázek je bez hodnocení.`);
   } else if (fresh.length) {
-    const r = await scoreTenders(body.profile, fresh, pickModel(body.model), (done, all) => onProgress?.({ step: "batch", done, all }));
+    const r = await scoreTenders(scoreInput(body), fresh, pickModel(body.model), (done, all) => onProgress?.({ step: "batch", done, all }));
     scored = new Map(r.tenders.map((t) => [t.id, t]));
     cost = r.cost;
     if (r.failed) warnings.push(`AI hodnocení zčásti selhalo (${r.error}) – ${r.failed} zakázek je bez hodnocení, příští hledání je zkusí znovu.`);

@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
+import { localOrCached } from "../feeds";
+
 import { matcher } from "../match";
 import type { Tender } from "../types";
 
@@ -18,11 +18,11 @@ type Dns = {
   url: string;
 };
 
-let cache: { size: number; data: { updated: string; systems: Dns[] } } | null = null;
+let cache: { raw: string; data: { updated: string; systems: Dns[] } } | null = null;
 function load() {
   try {
-    const raw = readFileSync(path.join(process.cwd(), "data/isvz-dns.json"), "utf8");
-    if (!cache || cache.size !== raw.length) cache = { size: raw.length, data: JSON.parse(raw) };
+    const raw = localOrCached("isvz-dns");
+    if (!cache || cache.raw !== raw) cache = { raw, data: JSON.parse(raw) };
     return cache.data;
   } catch {
     return null;

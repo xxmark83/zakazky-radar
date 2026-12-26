@@ -24,7 +24,7 @@ const xmlText = (xml: string) =>
 
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 
-function xlsxText(files: Record<string, Uint8Array>) {
+export function xlsxText(files: Record<string, Uint8Array>) {
   const shared = files["xl/sharedStrings.xml"]
     ? [...dec(files["xl/sharedStrings.xml"]).matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => xmlText(m[1]))
     : [];
@@ -37,7 +37,9 @@ function xlsxText(files: Record<string, Uint8Array>) {
         [...r[1].matchAll(/<c([^>]*)>([\s\S]*?)<\/c>/g)]
           .map(([, attrs, body]) => {
             const v = body.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? body.match(/<t[^>]*>([\s\S]*?)<\/t>/)?.[1] ?? "";
-            return /t="s"/.test(attrs) ? (shared[Number(v)] ?? "") : xmlText(v);
+            const value = /t="s"/.test(attrs) ? (shared[Number(v)] ?? "") : xmlText(v);
+            const address = attrs.match(/\br="([A-Z]+\d+)"/)?.[1];
+            return value && address ? "[" + address + "] " + value : value;
           })
           .filter(Boolean)
           .join(" | "),

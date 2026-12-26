@@ -7,3 +7,10 @@ next-env.d.ts
 .env*
 .claude/
 public/pdf.worker.min.mjs
+data/crz.json
+data/uvo.json
+data/attachments.json
+data/signals.json
+data/*.tmp
+public-input/
+data/.*.lock

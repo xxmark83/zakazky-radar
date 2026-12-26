@@ -177,7 +177,8 @@ const { keep: all, dropped } = uniqueProfiles(
 for (const p of dropped) delete state[p];
 const inactive = existsSync(INACTIVE) ? JSON.parse(readFileSync(INACTIVE, "utf8")) : {};
 const stillInactive = (p) => inactive[p] && (now - new Date(inactive[p])) / 86400_000 < INACTIVE_DAYS;
-const profiles = all.filter((p) => !stillInactive(p)).sort((a, b) => active.has(b) - active.has(a) || (state[a] ?? "").localeCompare(state[b] ?? ""));
+const priority=new Set((process.env.PRIORITY_PROFILES??"").split(",").map(s=>s.trim()).filter(Boolean).map(normalize));
+const profiles = all.filter((p) => !stillInactive(p)).sort((a, b) => priority.has(b) - priority.has(a) || active.has(b) - active.has(a) || (state[a] ?? "").localeCompare(state[b] ?? ""));
 
 let ok = 0;
 const failed = {};
@@ -322,6 +323,8 @@ writeFileSync(
     mode: FULL ? "full" : "incremental",
     profiles: profiles.length,
     ok: fresh,
+    fresh48h: profiles.filter(p=>state[p]&&age(p)<=2).length,
+    priorityStale: profiles.filter(p=>priority.has(p)&&(!state[p]||age(p)>2)).length,
     // zatím se nepodařilo stáhnout ani jednou (často chybná adresa v registru, ale i dlouhodobě nedostupný server)
     never,
     // stažené dřív, ale ne v posledních 14 dnech

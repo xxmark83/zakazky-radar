@@ -1,6 +1,6 @@
 export type Tender = {
   id: string;
-  source: "TED" | "NEN" | "Hlídač státu" | "Profily zadavatelů" | "DNS";
+  source: "Plány" | "ÚVO" | "TED" | "NEN" | "Hlídač státu" | "Profily zadavatelů" | "DNS";
   country?: "CZ" | "SK"; // chybí = Česko
   region?: string; // kraj z oficiálních dat (TED); jinak ho určí AI
   kind: "open" | "upcoming"; // otevřená výzva / připravovaná (PIN, tržní konzultace)
@@ -38,6 +38,11 @@ export type Award = {
 };
 
 export type Profile = {
+  exclude?: string;
+  strategy?: string;
+  floor?: number;
+  ceiling?: number;
+  slovakia?: boolean;
   name: string;
   profile: string; // volný popis, co nabízím
   keywords: string; // slova oddělená čárkou

@@ -1,3 +1,5 @@
+import {findInPages,type Page} from "../attachments";
+import { localOrCached } from "../feeds";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Tender } from "../types";
@@ -17,10 +19,12 @@ type Row = {
   url: string;
   detail?: string; // přímý odkaz na zakázku, když ho známe (jinak se počítá níž, nebo zbývá adresa profilu)
 };
-type Data = { updated: string; profiles: number; ok: number; never?: number; stale?: number; inactive?: number; tenders: Row[] };
+type Data = { updated: string; profiles: number; fresh48h?:number; priorityStale?:number; ok: number; never?: number; stale?: number; inactive?: number; tenders: Row[] };
 
 const read = (name: string) => {
   try {
+    if(name==="profily.json")return localOrCached("profily");
+    if(name==="vhodne.json")return localOrCached("vhodne");
     return readFileSync(path.join(process.cwd(), "data", name), "utf8");
   } catch {
     return "";
@@ -34,7 +38,7 @@ function load(): Data | null {
   const raw = read("profily.json");
   const vu = read("vhodne.json");
   if (!raw) return null;
-  const size = `${raw.length}/${vu.length}`;
+  const size = raw+"|"+vu;
   if (cache?.size === size) return cache.data;
   try {
     const data: Data = JSON.parse(raw);
@@ -56,7 +60,7 @@ function load(): Data | null {
 
 export function profilyInfo() {
   const d = load();
-  return d ? { updated: d.updated, profiles: d.profiles, ok: d.ok, never: d.never ?? null, stale: d.stale ?? null, inactive: d.inactive ?? null, open: d.tenders.length, mode: (d as { mode?: string }).mode ?? null } : null;
+  return d ? { fresh48h:d.fresh48h,priorityStale:d.priorityStale,updated: d.updated, profiles: d.profiles, ok: d.ok, never: d.never ?? null, stale: d.stale ?? null, inactive: d.inactive ?? null, open: d.tenders.length, mode: (d as { mode?: string }).mode ?? null } : null;
 }
 
 /** Aktuální podoba zakázek z profilů podle id – pro hlídání změn u sledovaných zakázek. */
@@ -95,7 +99,7 @@ const toTender = (t: Row): Tender => ({
   url: detailUrl(t),
 });
 
-export function fetchProfily(opts: { keywords: string[]; cpv: string[]; days: number }): Tender[] {
+export function fetchProfily(opts: { keywords: string[]; cpv: string[]; days: number; pages?:Map<string,Page[]> }): Tender[] {
   const d = load();
   if (!d) return [];
   const hit = matcher(opts.keywords);
@@ -105,6 +109,7 @@ export function fetchProfily(opts: { keywords: string[]; cpv: string[]; days: nu
 
   return d.tenders
     .filter((t) => !t.published || t.published >= since)
+    .map(t=>{const excerpt=findInPages(opts.pages?.get(t.id),opts.keywords);return excerpt?{...t,description:"Příloha: "+excerpt+" — "+t.description}:t})
     .filter((t) => {
       return hit(`${t.title} ${t.description}`) || prefixes.some((p) => t.cpv.startsWith(p));
     })
