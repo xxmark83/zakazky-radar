@@ -1,6 +1,6 @@
 import type { Renewal } from "./renewals";
 import type { Tender } from "./types";
-import { identify } from "./renewals";
+import { identify, isIt, validDay } from "./renewals";
 import { XMLParser } from "fast-xml-parser";
 import { unzipSync, strFromU8 } from "fflate";
 
@@ -73,9 +73,8 @@ export function crzChanges(zip: Uint8Array, rows: Map<string, Renewal>) {
       rows.delete(id);
       const title = String(c.predmet || c.nazov).slice(0, 600),
         info = identify(title);
-      if (c.stav !== "2" || !c.ico1 || !c.ico || !/^20\d\d-\d\d-\d\d$/.test(c.datum_platnost_do) || !c.zs1 || !c.zs2)
-        continue;
-      if (!info.product && !/licenc|informačn[ýé] systém|kybernet|softvér/i.test(title)) continue;
+      if (c.stav !== "2" || !c.ico1 || !c.ico || !validDay(c.datum_platnost_do) || !c.zs1 || !c.zs2) continue;
+      if (!isIt(title)) continue;
       rows.set(id, {
         id,
         country: "SK",

@@ -1,28 +1,39 @@
 import { z } from "zod";
-import { boardSchema } from "@/lib/business";
+import { boardSchema, publicSnapshot } from "@/lib/business";
 import { context, getSnapshot, update, rayConfig } from "@/lib/team";
 import { syncLead } from "@/lib/raynet";
-import { lookup, visibleRenewals } from "@/lib/radar";
-import { iso, daysTo } from "@/lib/renewals";
+import { visibleRenewals } from "@/lib/radar";
+import { radarFilters, searchRadar } from "@/lib/renewal-search";
+import { iso } from "@/lib/renewals";
 
 const fail = (error: string, status = 400) => Response.json({ error }, { status });
 export async function GET(req: Request) {
   try {
     const p = new URL(req.url).searchParams;
-    if (p.has("radar")) {
-      const { rows, sk } = await visibleRenewals();
-      const matched = lookup(rows, p.get("q")?.slice(0, 180) ?? "").filter(
-        (r) =>
-          (!p.get("country") || p.get("country") === r.country) &&
-          (p.get("days") === "year"
-            ? !!r.year
-            : !!r.end && (!Number(p.get("days")) || daysTo(r.end) <= Number(p.get("days")))),
-      );
-      const start = Math.max(0, Number(p.get("start")) || 0);
-      return Response.json({ rows: matched.slice(start, start + 40), count: matched.length, sk, now: iso() });
-    }
     const ctx = await context();
-    return Response.json({ ctx, snapshot: await getSnapshot(ctx) }, { headers: { "Cache-Control": "no-store" } });
+    if (p.has("radar")) {
+      if (ctx.subscription && ctx.subscription !== "active")
+        return fail("Pro obnovení přístupu ověř předplatné v Přehledu.", 403);
+      const f = radarFilters.safeParse({
+        q: p.get("q") ?? "",
+        country: p.get("country") ?? "",
+        days: p.get("days") ?? "0",
+        synonyms: p.get("synonyms") === "1",
+      });
+      if (!f.success) return fail("Zkontroluj hledaný výraz a období.");
+      const { rows, sk, cz, from } = await visibleRenewals();
+      const { matched, counts } = searchRadar(rows, f.data);
+      const start = Math.max(0, Number(p.get("start")) || 0);
+      const limit = p.get("export") === "1" ? 1000 : 40;
+      return Response.json(
+        { rows: matched.slice(start, start + limit), count: matched.length, counts, sk, cz, from, now: iso() },
+        { headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+    return Response.json(
+      { ctx, snapshot: publicSnapshot(ctx, await getSnapshot(ctx)) },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   } catch {
     return fail("Zkontroluj konfiguraci týmu, zdroj dat a databázi.", 503);
   }
@@ -37,13 +48,13 @@ export async function POST(req: Request) {
   const body = input.safeParse(await req.json().catch(() => null));
   if (!body.success) return fail("Zkontroluj povinná pole, odkaz a datum.");
   try {
-    const ctx = await context();
+    const ctx = await context(true);
     if (ctx.role === "read") return fail("Jen pro čtení", 403);
     const b = body.data;
     if (b.action === "save") {
       const snapshot = await update(ctx, b.version, b.board);
       return snapshot
-        ? Response.json({ snapshot })
+        ? Response.json({ snapshot: publicSnapshot(ctx, snapshot) })
         : fail("Kolega změnil data. Načti aktuální verzi a zopakuj úpravu.", 409);
     }
     const cfg = ctx.ray && rayConfig(ctx.org);

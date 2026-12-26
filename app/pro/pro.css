@@ -79,16 +79,24 @@
   filter: brightness(0.93);
 }
 .pro label {
+  margin: 0;
   display: grid;
   gap: 6px;
   min-width: 0;
   font-size: 14px;
 }
 .pro label:has(input[type="checkbox"]) {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
 }
 .pro input[type="checkbox"] {
-  width: auto;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  accent-color: var(--accent);
+  margin: 0;
 }
 .pro input:not([type="checkbox"]),
 .pro select,
@@ -172,5 +180,48 @@
   .pr-print h2 {
     padding: 10px 0;
     color: black !important;
+  }
+}
+
+.pr-windows {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+:root .pro .pr-windows button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.pr-windows b {
+  display: block;
+  font-size: 23px;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+:root .pro .pr-windows button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+@media (max-width: 850px) {
+  .pr-windows {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 420px) {
+  :root .pro .pr-windows button {
+    padding: 6px;
+    font-size: 12px;
+  }
+  .pr-windows b {
+    font-size: 19px;
   }
 }

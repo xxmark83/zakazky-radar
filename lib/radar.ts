@@ -1,11 +1,13 @@
 import { attachments } from "./attachments";
 import { feed } from "./feeds";
-import { expiry, yearHint, identify, relatedKey, iso, type Renewal } from "./renewals";
+import { contractSignal, isIt, identify, relatedKey, iso, type Renewal } from "./renewals";
 import { contractData } from "./sources/smlouvy";
 import { areasOf } from "./contracts";
 import { accessFor } from "./access";
-import { queryMatch } from "./discovery";
-let memo: { stamp: string; pages: Map<string, unknown>; rows: Renewal[]; sk: string | null } | undefined;
+
+let memo:
+  | { stamp: string; pages: Map<string, unknown>; rows: Renewal[]; cz: string; from: string | null; sk: string | null }
+  | undefined;
 
 async function radar() {
   const cz = await feed("smlouvy-it");
@@ -18,28 +20,13 @@ async function radar() {
   const rows: Renewal[] = [];
   for (const c of data.contracts) {
     if (c.published && c.published > iso()) continue;
-    let exp = expiry(c.title);
-    let doc = "",
-      attachment = "";
-    for (const p of pages.get(c.id) ?? []) {
-      const inDoc = expiry(p.text);
-      if (inDoc) {
-        exp = { ...inDoc, confidence: "ověřit", evidence: p.name + " · str. " + p.page + " · " + inDoc.evidence };
-        doc = p.text;
-        attachment = p.url;
-        break;
-      }
-    }
-    const signal = exp ?? yearHint(c.title);
+    const documents = (pages.get(c.id) ?? []).filter((p) => !p.version || p.version === c.version);
+    const signal = contractSignal(c.title, documents);
     if (!signal || (signal.end && (signal.end < iso() || (c.published && c.published > signal.end)))) continue;
-    const info = identify(c.title + " " + doc);
-    if (
-      !info.product &&
-      !/softwar|informační(?:ho)? systému?|kyber|cloud|databáz|virtualiz|e-learning|\b(?:IT|ICT|IS|ERP|DMS|HW|SW|NIS2|EDR|XDR|VPN|SSL)\b/i.test(
-        c.title,
-      )
-    )
-      continue;
+    if ("conflicts" in signal && signal.conflicts?.every((d) => d < iso())) continue;
+    const text = "attachment" in signal && signal.attachment ? c.title + " · " + signal.evidence : c.title;
+    const info = identify(text);
+    if (!isIt(text)) continue;
     rows.push({
       id: c.id,
       version: c.version,
@@ -54,14 +41,13 @@ async function radar() {
       published: c.published,
       ...info,
       ...signal,
-      attachment,
       related: 0,
     });
   }
   let sk = null;
   try {
     const file = JSON.parse(skData!.raw);
-    for (const c of file.rows as Renewal[]) if (c.end >= iso()) rows.push(c);
+    for (const c of file.rows as Renewal[]) if (c.end >= iso() && isIt(c.title)) rows.push({ ...c, ...identify(c.title) });
     sk = file.updated;
   } catch {}
   const counts = new Map<string, number>();
@@ -73,13 +59,17 @@ async function radar() {
     r.related = Math.max(0, (counts.get(relatedKey(r)) ?? 0) - (r.end ? 1 : 0));
     if (r.related || /dodatek|dodatok/i.test(r.title)) r.confidence = "ověřit";
   }
-  return (memo = { stamp, pages, sk, rows: rows.sort((a, b) => a.end.localeCompare(b.end)) });
+  return (memo = {
+    stamp,
+    pages,
+    sk,
+    cz: data.updated,
+    from: data.historyFrom ?? data.contracts.at(-1)?.published ?? null,
+    rows: rows.sort((a, b) => a.end.localeCompare(b.end)),
+  });
 }
 export async function visibleRenewals() {
   const { presets } = await accessFor();
-  const { sk, rows } = await radar();
-  return { sk, rows: presets ? rows.filter((r) => areasOf(r.title).some((a) => presets.includes(a))) : rows };
-}
-export function lookup(rows: Renewal[], q: string) {
-  return rows.filter((r) => queryMatch([r.title, r.ico, r.buyer, r.supplier, r.product].join(" "), q));
+  const { cz, from, sk, rows } = await radar();
+  return { cz, from, sk, rows: presets ? rows.filter((r) => areasOf(r.title).some((a) => presets.includes(a))) : rows };
 }

@@ -1,3 +1,4 @@
+import { watchSchema } from "./renewal-search";
 import { z } from "zod";
 import { iso } from "./renewals";
 import { bare } from "./match";
@@ -30,7 +31,11 @@ export function price(q: Quote, now = iso()) {
   )
     return null;
   const cost = Math.round((q.work + q.lines.reduce((a, l) => a + l.qty * l.cost * q.rate, 0)) * 100) / 100;
-  const total = Math.ceil((cost * 100) / (1 - q.margin / 100)) / 100;
+  // Dělení v celých haléřích a miliontinách procenta zabrání přidání haléře kvůli IEEE 754.
+  const cents = Math.round(cost * 100);
+  if (!Number.isSafeInteger(cents)) return null;
+  const denominator = 100000000n - BigInt(Math.round(q.margin * 1000000));
+  const total = Number((BigInt(cents) * 100000000n + denominator - 1n) / denominator) / 100;
   if (!cost || !Number.isSafeInteger(Math.round(total * 100))) return null;
   return { cost, total, profit: Math.round((total - cost) * 100) / 100 };
 }
@@ -74,7 +79,11 @@ const proofSchema = z.object({
   approver: short.optional(),
 });
 export type Proof = z.infer<typeof proofSchema>;
-export const boardSchema = z.object({ deals: z.array(dealSchema).max(500), proofs: z.array(proofSchema).max(300) });
+export const boardSchema = z.object({
+  watches: z.array(watchSchema).max(100).optional(),
+  deals: z.array(dealSchema).max(500),
+  proofs: z.array(proofSchema).max(300),
+});
 export type Board = z.infer<typeof boardSchema>;
 export const blank: Board = { deals: [], proofs: [] };
 export type Role = "admin" | "sales" | "review" | "read";
@@ -88,6 +97,9 @@ export type Context = {
   plan: string;
   vault: boolean;
   billing: boolean;
+  canMail?: boolean;
+  minimumMargin?: number;
+  subscription?: "inactive" | "active" | "unavailable";
 };
 export type Snapshot = { version: number; board: Board; log: string[] };
 export function answers(questions: string, proofs: Proof[], now = iso()) {
@@ -112,6 +124,13 @@ export function approveChanges(old: Board, b: Board, ctx: Context) {
     new Set(b.proofs.map((d) => d.id)).size !== b.proofs.length
   )
     throw Error("Duplicitní ID");
+  const others = (b: Board) => JSON.stringify(b.watches?.filter((w) => w.owner !== ctx.user) ?? []);
+  if (others(old) !== others(b)) throw Error("Cizí hlídání");
+  const watches = b.watches ?? [];
+  if (new Set(watches.map((w) => w.id)).size !== watches.length || watches.filter((w) => w.owner === ctx.user).length > 20)
+    throw Error("Neplatný počet hlídání");
+  for (const w of watches.filter((w) => w.owner === ctx.user))
+    if (w.mail && !ctx.canMail && !old.watches?.some((o) => o.id === w.id && o.mail)) throw Error("E-mail není nastaven");
   const reviewer = ctx.role === "admin" || ctx.role === "review";
   for (const d of b.deals) {
     if (d.person && !ctx.members.includes(d.person)) throw Error("Neznámý člen");
@@ -132,6 +151,8 @@ export function approveChanges(old: Board, b: Board, ctx: Context) {
       !prev ||
       JSON.stringify([prev.quote, prev.title, prev.buyer, prev.country, prev.ico, prev.url]) !==
         JSON.stringify([d.quote, d.title, d.buyer, d.country, d.ico, d.url]);
+    if (d.quote && (changed || d.approved !== prev?.approved) && d.quote.margin < (ctx.minimumMargin ?? 0))
+      throw Error("Nedodržena minimální marže týmu");
     if (d.approved && (!prev?.approved || changed || prev.approved !== d.approved)) {
       if (!reviewer || !d.quote || !price(d.quote)) throw Error("Nelze schválit");
       d.approved = ctx.user;
@@ -167,4 +188,17 @@ export function matchEvidence(requirement: string, text: string) {
     if (result.length >= 10) break;
   }
   return result;
+}
+
+export function publicSnapshot(ctx: Context, snapshot: Snapshot): Snapshot {
+  const watches = snapshot.board.watches?.filter((w) => w.owner === ctx.user);
+  if (ctx.role !== "read") return { ...snapshot, board: { ...snapshot.board, watches } };
+  return {
+    ...snapshot,
+    board: {
+      watches,
+      deals: snapshot.board.deals.map(({ quote, approved, ...deal }) => deal),
+      proofs: snapshot.board.proofs.filter((p) => p.confirmed),
+    },
+  };
 }

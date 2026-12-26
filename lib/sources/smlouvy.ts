@@ -3,9 +3,9 @@ import { localOrCached } from "../feeds";
 import type { Award } from "../types";
 
 // IT smlouvy z Registru smluv (i bez soutěže, nad 50 tis. Kč). Soubor plní scripts/smlouvy.mjs.
-type Row = Award & { buyerIco: string | null; winnerIco: string[]; version: number };
+type Row = Award & { buyerIco: string | null; winnerIco: string[]; version: number; files?:string[] };
 
-let cache: { raw: string; data: { updated: string; contracts: Row[] } } | null = null;
+let cache: { raw: string; data: { updated: string; historyFrom?:string; contracts: Row[] } } | null = null;
 export function contractData() {
   try {
     const raw = localOrCached("smlouvy-it");
@@ -19,7 +19,7 @@ export function contractData() {
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 // krátké zkratky (SOC, EDR, NIS2) jen jako celé slovo, jinak by „soc“ našlo i „sociální“
 const hit = (title: string, w: string) => ` ${norm(title)} `.includes(w.length <= 4 ? ` ${w} ` : w);
-const toAward = ({ buyerIco, winnerIco, version, ...a }: Row): Award => ({ ...a, cpv: [], source: "Smlouvy" });
+const toAward = ({ buyerIco, winnerIco, version,files, ...a }: Row): Award => ({ ...a, cpv: [], source: "Smlouvy" });
 
 export function smlouvyInfo() {
   const d = contractData();

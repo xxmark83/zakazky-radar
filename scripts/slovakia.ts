@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { bulletin, crzChanges } from "../lib/slovakia";
-import { iso, type Renewal } from "../lib/renewals";
+import { iso, isIt, type Renewal } from "../lib/renewals";
 import type { Tender } from "../lib/types";
 const load = (file: string) => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { rows: [] });
 function save(file: string, obj: unknown) {
@@ -22,7 +22,7 @@ async function uvo() {
       body: JSON.stringify({
         language: "sk",
         page: 1,
-        pageSize: 10,
+        pageSize: 30,
         queryText: "Vestník",
         orderBy: "modified",
         filters: {},
@@ -55,18 +55,25 @@ async function uvo() {
 async function crz() {
   const file = "data/crz.json",
     prev = load(file);
-  const rows = new Map<string, Renewal>(prev.rows.map((r: Renewal) => [r.id, r]));
+  const rows = new Map<string, Renewal>(prev.rows.filter((r: Renewal) => isIt(r.title)).map((r: Renewal) => [r.id, r]));
   const yesterday = iso(new Date(Date.now() - 86400000));
-  let day = prev.updated ? iso(new Date(Date.parse(prev.updated) + 86400000)) : iso(new Date(Date.now() - 7 * 86400000));
+  const initialDays = Number(process.env.PRO_CRZ_DAYS ?? 7);
+  if (!Number.isInteger(initialDays) || initialDays < 1 || initialDays > 30)
+    throw Error("PRO_CRZ_DAYS musí být celé číslo od 1 do 30.");
+  let day = prev.updated
+    ? iso(new Date(Date.parse(prev.updated) + 86400000))
+    : iso(new Date(Date.now() - initialDays * 86400000));
+  const from = prev.from ?? day;
   for (let i = 0; i < 30 && day <= yesterday; i++) {
     if (i) await new Promise((r) => setTimeout(r, 2300));
     const zip = await get("https://www.crz.gov.sk/export/" + day + ".zip");
     crzChanges(new Uint8Array(await zip.arrayBuffer()), rows);
-    save(file, { updated: day, rows: [...rows.values()].filter((r) => r.end >= iso()) });
+    save(file, { updated: day, from, rows: [...rows.values()].filter((r) => r.end >= iso()) });
     day = iso(new Date(Date.parse(day) + 86400000));
   }
 }
-for (const run of [uvo, crz])
+const tasks = process.argv[2] === "uvo" ? [uvo] : process.argv[2] === "crz" ? [crz] : [uvo, crz];
+for (const run of tasks)
   run().catch((e) => {
     console.error(e);
     process.exitCode = 1;

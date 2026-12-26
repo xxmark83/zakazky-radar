@@ -1,6 +1,6 @@
 import { feed } from "./feeds";
 import { bare } from "./match";
-export type Page = { id: string; name: string; page: number; text: string; url: string };
+export type Page = { id: string; version?: number; name: string; page: number; text: string; url: string };
 let cache: { rev: string; items: Map<string, Page[]> } | undefined;
 const empty = new Map<string, Page[]>();
 export async function attachments() {

@@ -14,3 +14,4 @@ data/signals.json
 data/*.tmp
 public-input/
 data/.*.lock
+data/.smlouvy-progress.json

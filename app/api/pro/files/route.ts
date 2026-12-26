@@ -2,7 +2,7 @@ import { sql, context } from "@/lib/team";
 import { z } from "zod";
 const bad = (status: number) => Response.json({ error: "Soubor není dostupný nebo nemáš oprávnění." }, { status });
 export async function GET(req: Request) {
-  const c = await context();
+  const c = await context(true);
   if (!c.vault || !sql) return bad(403);
   const id = z.uuid().safeParse(new URL(req.url).searchParams.get("id"));
   if (!id.success) {
@@ -23,7 +23,7 @@ export async function GET(req: Request) {
   });
 }
 export async function POST(req: Request) {
-  const c = await context();
+  const c = await context(true);
   if (
     !c.vault ||
     !sql ||

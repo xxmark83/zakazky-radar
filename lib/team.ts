@@ -1,3 +1,4 @@
+import { entitlement } from "./subscriptions";
 import { sql } from "./feeds";
 export { sql };
 import { z } from "zod";
@@ -9,6 +10,7 @@ const orgConfig = z.record(
   z.string().regex(/^[a-zA-Z0-9_-]{1,60}$/),
   z.object({
     members: z.record(z.string(), z.enum(["sales", "admin", "review", "read"])),
+    minimumMargin: z.number().min(0).max(99).optional(),
     plan: z.enum(["Starter", "Professional", "Business", "Enterprise"]).default("Business"),
   }),
 );
@@ -18,7 +20,13 @@ export function membership(name: string, raw: string) {
   if (matches.length > 1) throw Error("Nejednoznačná organizace");
   const pair = matches[0];
   return pair
-    ? { org: pair[0], members: Object.keys(pair[1].members), role: pair[1].members[name], plan: pair[1].plan }
+    ? {
+        org: pair[0],
+        members: Object.keys(pair[1].members),
+        role: pair[1].members[name],
+        plan: pair[1].plan,
+        minimumMargin: pair[1].minimumMargin,
+      }
     : null;
 }
 export function rayConfig(org: string) {
@@ -34,7 +42,7 @@ export function rayConfig(org: string) {
         .parse(conf[org])
     : null;
 }
-export async function context(): Promise<Context> {
+export async function context(refresh = false): Promise<Context> {
   if (!authEnabled() && (sql || redis || process.env.PRO_TEAMS) && process.env.NODE_ENV === "production")
     throw Error("Soukromá data vyžadují přihlášení");
   const u = await currentUser();
@@ -52,13 +60,26 @@ export async function context(): Promise<Context> {
       process.env.PRO_PRICES &&
       Object.hasOwn(JSON.parse(process.env.PRO_CUSTOMERS ?? "{}"), config.org),
   );
+  const sub =
+    config &&
+    process.env.PRO_ENFORCE_BILLING === "1" &&
+    Object.hasOwn(JSON.parse(process.env.PRO_CUSTOMERS ?? "{}"), config.org)
+      ? await entitlement(config.org, refresh)
+      : undefined;
+  const profile = config ?? { org: "private:" + user, members: [user], role: "admin" as const, plan: "Osobní" };
+  const role = sub && sub.status !== "active" ? "read" : profile.role;
+  const full = !sub || sub.plan === "Business";
   return {
+    ...profile,
     user,
     storage,
     billing,
-    vault: !!sql && !!config,
-    ray: !!config && !!rayConfig(config.org),
-    ...(config ?? { org: "private:" + user, members: [user], role: "admin", plan: "Osobní" }),
+    role,
+    canMail: !!(u.email && process.env.RESEND_API_KEY && process.env.CRON_SECRET),
+    subscription: sub?.status,
+    plan: sub?.plan ?? (sub ? "Bez ověřené platby" : profile.plan),
+    vault: role !== "read" && !!sql && !!config && (!sub || sub.plan !== "Starter"),
+    ray: role !== "read" && full && !!config && !!rayConfig(config.org),
   };
 }
 const key = (c: Context) => "zr:pro:" + c.org;
@@ -73,9 +94,12 @@ export async function getSnapshot(c: Context): Promise<Snapshot> {
 export async function update(c: Context, version: number, board: Board) {
   const prev = await getSnapshot(c);
   if (version !== prev.version || c.storage === "browser") return null;
-  const data = approveChanges(prev.board, boardSchema.parse(board), c);
-  const items = [...data.deals, ...data.proofs];
-  const before = [...prev.board.deals, ...prev.board.proofs];
+  const incoming = boardSchema.parse(board);
+  if (incoming.watches?.some((w) => w.owner !== c.user)) throw Error("Cizí hlídání");
+  incoming.watches = [...(prev.board.watches ?? []).filter((w) => w.owner !== c.user), ...(incoming.watches ?? [])];
+  const data = approveChanges(prev.board, incoming, c);
+  const items = [...data.deals, ...data.proofs, ...(data.watches ?? [])];
+  const before = [...prev.board.deals, ...prev.board.proofs, ...(prev.board.watches ?? [])];
   const changes = [
     ...items.filter((x) => !before.some((y) => y.id === x.id && JSON.stringify(x) === JSON.stringify(y))).map((x) => x.id),
     ...before.filter((x) => !items.some((y) => y.id === x.id)).map((x) => "−" + x.id),
@@ -109,4 +133,22 @@ export async function reserve(id: string) {
 export async function release(id: string) {
   if (sql) await sql`delete from radar_event where id=${id}`;
   else await redis?.del("zr:event:" + id);
+}
+
+export async function reserveBatch(ids: string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  if (sql) {
+    const rows =
+      await sql`insert into radar_event(id) select jsonb_array_elements_text(${sql.json(ids)}::jsonb) on conflict do nothing returning id`;
+    return rows.map((r) => String(r.id));
+  }
+  const result = await redis!.eval(
+    "local ok={} for i,key in ipairs(KEYS) do if redis.call('SET',key,1,'NX') then table.insert(ok,i) end end return ok",
+    ids.map((id) => "zr:event:" + id),
+    [],
+  );
+  return z
+    .array(z.number().int())
+    .parse(result)
+    .map((i) => ids[i - 1]);
 }

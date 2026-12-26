@@ -1,4 +1,5 @@
 "use client";
+import { windows, type Counts, type Watch, type Filters } from "@/lib/renewal-search";
 import { Vault, Billing } from "./Services";
 import { useEffect, useState } from "react";
 import {
@@ -50,12 +51,113 @@ async function api(url: string, body?: object, signal?: AbortSignal) {
   if (!r.ok || data.error) throw Error(data.error || "Chyba načtení");
   return data;
 }
-function Radar({ startDeal, board }: { startDeal: (d: Deal) => void; board: Board }) {
+function Radar({
+  startDeal,
+  board,
+  ctx,
+  save,
+}: {
+  startDeal: (d: Deal) => void;
+  board: Board;
+  ctx: Context;
+  save: (b: Board) => Promise<boolean>;
+}) {
   const [query, q] = useState(""),
     [country, c] = useState(""),
     [days, n] = useState("365"),
     [start, page] = useState(0);
-  const [data, set] = useState<{ rows: Renewal[]; count: number; sk: string | null } | null>(null);
+  const [synonyms, toggle] = useState(false);
+  const [data, set] = useState<{
+    rows: Renewal[];
+    count: number;
+    counts: Counts;
+    cz: string | null;
+    from: string | null;
+    sk: string | null;
+  } | null>(null);
+  const params = { radar: "1", q: query, country, days, synonyms: synonyms ? "1" : "0" };
+  const watches = board.watches ?? [];
+  const labels: Record<Filters["days"], string> = {
+    "90": "Do 90 dnů",
+    "180": "Do 180 dnů",
+    "365": "Do roka",
+    "0": "Všechny termíny",
+    year: "Pouze rok",
+    conflict: "Rozpory",
+  };
+  const same = watches.find(
+    (w) => w.q === query.trim() && w.country === country && w.days === days && w.synonyms === synonyms,
+  );
+  const apply = (w: Watch) => {
+    q(w.q);
+    c(w.country);
+    n(w.days);
+    toggle(w.synonyms);
+    page(0);
+  };
+  const store = () =>
+    save({
+      ...board,
+      watches: [
+        ...watches,
+        {
+          owner: ctx.user,
+          id: crypto.randomUUID(),
+          q: query.trim(),
+          country: country as Filters["country"],
+          days: days as Filters["days"],
+          synonyms,
+          mail: false,
+        },
+      ],
+    });
+  async function exportRows() {
+    try {
+      const { rows, count } = await api("?" + new URLSearchParams({ ...params, export: "1" }));
+      if (count > 1000) return msg("Zpřesni výběr na nejvýše 1 000 záznamů.");
+      await sheet(
+        [
+          [
+            "Odběratel",
+            "IČO",
+            "Země",
+            "Předmět",
+            "Produkt",
+            "Počet",
+            "Dodavatel",
+            "Historická částka",
+            "Měna",
+            "Termín",
+            "Rok",
+            "Jistota",
+            "Podklad",
+            "Smlouva",
+            "Příloha",
+          ],
+          ...rows.map((r: Renewal) => [
+            r.buyer,
+            r.ico,
+            r.country,
+            r.title,
+            r.product,
+            r.quantity ?? "",
+            r.supplier,
+            r.amount ?? "",
+            r.currency,
+            r.end,
+            r.year ?? "",
+            r.confidence,
+            r.evidence,
+            r.url,
+            r.attachment ?? "",
+          ]),
+        ],
+        "Obnovy",
+      );
+    } catch {
+      msg("Nepodařilo se vytvořit export.");
+    }
+  }
   const [error, msg] = useState("");
   useEffect(() => {
     const ctrl = new AbortController();
@@ -63,7 +165,7 @@ function Radar({ startDeal, board }: { startDeal: (d: Deal) => void; board: Boar
     msg("");
     const id = setTimeout(
       () =>
-        api("?" + new URLSearchParams({ radar: "1", q: query, country, days, start: String(start) }), undefined, ctrl.signal)
+        api("?" + new URLSearchParams({ ...params, start: String(start) }), undefined, ctrl.signal)
           .then(set)
           .catch((e) => {
             if (!ctrl.signal.aborted) msg(e.message);
@@ -74,7 +176,7 @@ function Radar({ startDeal, board }: { startDeal: (d: Deal) => void; board: Boar
       clearTimeout(id);
       ctrl.abort();
     };
-  }, [query, country, days, start]);
+  }, [query, country, days, start, synonyms]);
   const search = (s: string) => {
     page(0);
     q(s);
@@ -82,34 +184,39 @@ function Radar({ startDeal, board }: { startDeal: (d: Deal) => void; board: Boar
   return (
     <div className="pr-stack">
       <div className="pr-card pr-stack">
-        <h2>Končící licence a podpora</h2>
+        <div className="pr-toolbar">
+          <h2 style={{ flex: 1 }}>Končící licence a podpora</h2>
+          <button disabled={!data?.count} onClick={exportRows}>
+            Export XLSX
+          </button>
+        </div>
+        <div className="pr-windows">
+          {windows.map((k) => (
+            <button
+              key={k}
+              aria-pressed={k === days}
+              onClick={() => {
+                n(k);
+                page(0);
+              }}
+            >
+              {labels[k]}
+              <b>{data?.counts[k] ?? "…"}</b>
+            </button>
+          ))}
+        </div>
         <div className="pr-grid">
           <label>
             Výrobce, odběratel, IČO nebo dodavatel
             <input
               type="search"
               value={query}
-              placeholder="ESET, FortiGate, univerzita…"
+              maxLength={180}
+              placeholder="ESET | FortiGate | univerzita"
               onChange={(e) => search(e.target.value)}
             />
           </label>
-          <label>
-            Výhled
-            <select
-              value={days}
-              onChange={(e) => {
-                page(0);
-                n(e.target.value);
-              }}
-            >
-              {[90, 180, 365, 0].map((v) => (
-                <option key={v} value={v}>
-                  {v ? v + " dní" : "Všechny termíny"}
-                </option>
-              ))}
-              <option value="year">Pouze rok · ověřit</option>
-            </select>
-          </label>
+
           <label>
             Země
             <select
@@ -125,18 +232,74 @@ function Radar({ startDeal, board }: { startDeal: (d: Deal) => void; board: Boar
             </select>
           </label>
         </div>
-        <p>
-          Termíny z předmětů IT smluv a metadat. Ověř opce, dodatky a novější smlouvy. Částka je orientační historická
-          hodnota. Nová soutěž není potvrzená.
-        </p>
-        {data && (
-          <p>
-            <b>Počet záznamů · {data.count}</b> · <a href="https://smlouvy.gov.cz/stranka/otevrena-data">Registr smluv</a> ·{" "}
-            <a href="https://data.slovensko.sk/datasety/19ea2d7c-6c0d-45cc-ab53-85db6563c26e">Výběr ÚVO SR (CC BY 4.0)</a> ·{" "}
-            <a href="https://crz.gov.sk/stahovanie-udajov-z-crz/">CRZ SR</a>{" "}
-            {data.sk ? "výběr do " + data.sk.slice(0, 10) : "zatím bez importu"}
-          </p>
+        <div className="pr-toolbar">
+          <label>
+            <input
+              type="checkbox"
+              checked={synonyms}
+              onChange={(e) => {
+                toggle(e.target.checked);
+                page(0);
+              }}
+            />{" "}
+            Přidat příbuzné produkty
+          </label>
+          {ctx.role !== "read" && (
+            <button disabled={!!same || watches.length >= 20} onClick={store}>
+              {same ? "Filtr uložen" : "Uložit filtr"}
+            </button>
+          )}
+          <small>Alternativy odděl |, přesnou frázi uzavři do uvozovek, vyloučení zapiš jako -slovo.</small>
+        </div>
+        {watches.length > 0 && (
+          <details>
+            <summary>Moje filtry ({watches.length})</summary>
+            {watches.map((w) => (
+              <div key={w.id} className="pr-toolbar">
+                <button onClick={() => apply(w)}>
+                  {w.q || "Vše"} · {w.country || "CZ + SK"} · {labels[w.days]}
+                  {w.synonyms ? " + příbuzné" : ""}
+                </button>
+                {ctx.role !== "read" && (
+                  <>
+                    {ctx.canMail && w.days !== "conflict" && w.days !== "year" && (
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={w.mail}
+                          onChange={() =>
+                            save({ ...board, watches: watches.map((x) => (x.id === w.id ? { ...w, mail: !w.mail } : x)) })
+                          }
+                        />{" "}
+                        Nové shody ráno e-mailem
+                      </label>
+                    )}
+                    <button onClick={() => save({ ...board, watches: watches.filter((x) => x.id !== w.id) })}>
+                      Odebrat filtr
+                    </button>
+                  </>
+                )}
+              </div>
+            ))}
+          </details>
         )}
+        {data && error && <p role="alert">{error}</p>}
+        <details>
+          <summary>Zdroje a pokrytí</summary>
+          <p>
+            Termíny z předmětů IT smluv a metadat. Ověř opce, dodatky a novější smlouvy. Částka je orientační historická
+            hodnota. Nová soutěž není potvrzená.
+          </p>
+          {data && (
+            <p>
+              <b>Počet záznamů · {data.count}</b> · <a href="https://smlouvy.gov.cz/stranka/otevrena-data">Registr smluv</a>{" "}
+              {data.from && "od " + data.from} {data.cz && " · aktualizace " + data.cz.slice(0, 10)} ·{" "}
+              <a href="https://data.slovensko.sk/datasety/19ea2d7c-6c0d-45cc-ab53-85db6563c26e">Výběr ÚVO SR (CC BY 4.0)</a>{" "}
+              · <a href="https://crz.gov.sk/stahovanie-udajov-z-crz/">CRZ SR</a>{" "}
+              {data.sk ? "výběr do " + data.sk.slice(0, 10) : "zatím bez importu"}
+            </p>
+          )}
+        </details>
         {!data && <p>{error || "Hledám ve smlouvách…"}</p>}
       </div>
       {data?.rows.map((r) => {
@@ -189,7 +352,9 @@ function Radar({ startDeal, board }: { startDeal: (d: Deal) => void; board: Boar
               )}
             </div>
             <div className="pr-end">
-              {r.year ? (
+              {r.conflicts ? (
+                <b>Ověřit termíny</b>
+              ) : r.year ? (
                 <>
                   <b>{r.year}</b>
                   <p>Bez přesného dne</p>
@@ -280,7 +445,9 @@ export function Pro({ tenders, open }: { tenders: ScoredTender[]; open: (t: Scor
     { deals, proofs } = board;
   const readonly = ctx.role === "read";
   const current = deals.find((d) => d.id === selected) ?? deals[0];
-  const approved = deals.filter((d) => d.approved && d.quote && price(d.quote));
+  const approved = deals.filter(
+    (d) => d.approved && d.quote && d.quote.margin >= (ctx.minimumMargin ?? 0) && price(d.quote),
+  );
   const due = deals.filter(
     (d) =>
       !["NO-GO", "Prohráno", "Vyhráno"].includes(d.stage) &&
@@ -365,9 +532,11 @@ export function Pro({ tenders, open }: { tenders: ScoredTender[]; open: (t: Scor
         ) : (
           <button onClick={reload}>Načíst změny týmu</button>
         )}
+        {ctx.subscription === "inactive" && <strong>Neaktivní předplatné · případy jsou pouze ke čtení.</strong>}
+        {ctx.subscription === "unavailable" && <strong>Předplatné nelze ověřit. Úpravy jsou dočasně pozastavené.</strong>}
         {message && <strong role="status">{message}</strong>}
       </div>
-      {section === "Obnovy" && <Radar board={board} startDeal={startDeal} />}
+      {section === "Obnovy" && <Radar board={board} ctx={ctx} save={save} startDeal={startDeal} />}
       {section === "Obchod" && (
         <>
           <div className="pr-card pr-stack">
@@ -604,7 +773,8 @@ export function Pro({ tenders, open }: { tenders: ScoredTender[]; open: (t: Scor
             })}
         </>
       )}
-      {section === "CyberQuote" && (
+      {section === "CyberQuote" && readonly && <p>Pro přístup k nákupním cenám je potřeba oprávnění obchodníka.</p>}
+      {section === "CyberQuote" && !readonly && (
         <section className="pr-card pr-stack">
           {current ? (
             <>
@@ -711,7 +881,9 @@ export function Pro({ tenders, open }: { tenders: ScoredTender[]; open: (t: Scor
               </details>
             );
           })}
-          <p>Platné schválené nabídky bez DPH · {money(approved.reduce((v, d) => v + price(d.quote!)!.total, 0))}</p>
+          {!readonly && (
+            <p>Platné schválené nabídky bez DPH · {money(approved.reduce((v, d) => v + price(d.quote!)!.total, 0))}</p>
+          )}
           <h3>Ke kontrole ({due.length})</h3>
           {due.map((d) => (
             <button key={d.id} onClick={() => startDeal(d)}>

@@ -10,13 +10,13 @@ export function QuotePanel({ deal, save, ctx }: { deal: Deal; save: (d: Deal) =>
       rate: 1,
       valid: "",
       work: 0,
-      margin: 20,
-      minimum: 15,
+      margin: Math.max(20, ctx.minimumMargin ?? 0),
+      minimum: Math.max(15, ctx.minimumMargin ?? 0),
       lines: [{ sku: "", cost: 0, qty: 1 }],
     },
   );
   const [message, msg] = useState("");
-  const result = price(q),
+  const result = q.margin < (ctx.minimumMargin ?? 0) ? null : price(q),
     saved = JSON.stringify(q) === JSON.stringify(deal.quote);
   const approved = result && saved && deal.approved;
   const [offers, setOffers] = useState<Record<string, { file: string; cost: number }[]>>({});
@@ -55,6 +55,7 @@ export function QuotePanel({ deal, save, ctx }: { deal: Deal; save: (d: Deal) =>
   return (
     <div className="pr-stack">
       <h3>CyberQuote</h3>
+      {!!ctx.minimumMargin && <p>Minimální marže firmy · {ctx.minimumMargin} %</p>}
       <p>
         Interní náklady bez DPH. Nahráním nahradíš rozepsané položky. Více ceníků porovnávej ve stejné měně a na stejné
         období.
