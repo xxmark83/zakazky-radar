@@ -272,3 +272,20 @@ test("rok je jen signál a import ceníku vyžaduje kontrolu platnosti", async (
   assert.equal(price({ ...q, imported: true }), null);
   assert.ok(price({ ...q, imported: true, listValid: q.valid }));
 });
+
+test("slovník rozšiřuje celé fráze bez samostatných obecných slov", async () => {
+  const { matcher } = await import("../lib/match");
+  const { terms } = await import("../lib/sources/nen");
+  const { tedPhrases } = await import("../lib/sources/ted");
+  const keys = expand(["EDR", "firewall"]);
+  const hit = matcher(keys, false);
+  assert.ok(hit("Ochrana koncových zariadení pre mesto"));
+  assert.ok(hit("Obnova Check Point"));
+  assert.ok(!hit("Mobilné drviace zariadenie a ochrana budov"));
+  assert.ok(!hit("Ochrana pri práci a zvýšenie bezpečnosti montáže"));
+  assert.ok(!matcher(["SOC"], false)("Ventilátory v soc. priestoroch"));
+  assert.ok(matcher(["SOC"], false)("Podpora SOC"));
+  assert.ok(hit("Rozšírenie ochrany koncových zariadení"));
+  assert.ok(!terms(keys).includes("for"));
+  assert.ok(tedPhrases(keys).includes("ESET"));
+});

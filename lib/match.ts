@@ -1,3 +1,4 @@
+import { conceptPhrase } from "./concepts";
 // Hledání slov v našich stažených datech (profily zadavatelů, Vhodné uveřejnění, DNS).
 // Bez diakritiky a velikosti písmen, se zkrácenou koncovkou („zákaznický“ najde i „zákaznického“).
 // Na rozdíl od dotazů na NEN tu není žádný limit počtu slov – filtruje se v paměti.
@@ -41,12 +42,16 @@ const NEEDS_NEXT: Record<string, string> = { penetrac: "test", mobiln: "aplik", 
 export function matcher(keywords: string[], always = true): (text: string) => boolean {
   // always = false: jen slova oblasti, bez obecných IT hesel (pro štítek „do které oblasti zakázka patří“)
   // pro štítek oblasti se nepočítají ani kmeny obecných IT hesel („aplika“ z „webová aplikace“, „softwa“)
-  const list = localTerms(keywords, always).filter((w) => always || !ALWAYS.some((a) => a.startsWith(w)));
+  const phrases = keywords.filter(conceptPhrase).map((phrase) => {
+    const words = bare(phrase).split(" ").map((w) => w.length >= 7 ? stem(w) + "[a-z]*" : w);
+    return new RegExp(" " + words.join(" ") + " ");
+  });
+  const list = localTerms(keywords.filter((w) => !conceptPhrase(w)), always).filter((w) => always || !ALWAYS.some((a) => a.startsWith(w)));
   const short = list.filter((w) => w.length <= 4 && !NEEDS_NEXT[w]).map((w) => ` ${w} `);
   const long = list.filter((w) => w.length > 4 && !NEEDS_NEXT[w]);
   const pairs = list.filter((w) => NEEDS_NEXT[w]).map((w) => new RegExp(` ${w}[a-z]* ${NEEDS_NEXT[w]}`));
   return (text) => {
-    const b = ` ${bare(text)} `;
-    return long.some((w) => b.includes(w)) || short.some((w) => b.includes(w)) || pairs.some((re) => re.test(b));
+    const b = " " + bare(text.replace(/\bsoc\.\s+(?=priestor|prostor|zázem|zař[íi]zen|zariaden|služ|péč)/gi, "")) + " ";
+    return phrases.some((re) => re.test(b)) || long.some((w) => b.includes(w)) || short.some((w) => b.includes(w)) || pairs.some((re) => re.test(b));
   };
 }

@@ -148,7 +148,7 @@ const cpvPart = (cpv: string[]) => (cpv.length ? [`classification-cpv IN (${cpv.
 const FT_SKIP = new Set(["formulář", "databáze", "digitalizace", "zranitelnost", "portál"]);
 export const tedPhrases = (keywords: string[]) =>
   [...new Set(keywords.map((k) => k.trim().replace(/["()\\]/g, "")))]
-    .filter((k) => (k.includes(" ") || k.length >= 7) && !FT_SKIP.has(k.toLowerCase()))
+    .filter((k) => (k.includes(" ") || k.length >= 7 || /^(ESET|EDR|XDR|CRM|LMS|M365|O365|NIS2|SIEM|Moodle|Veeam|SCORM)$/i.test(k)) && !FT_SKIP.has(k.toLowerCase()))
     .slice(0, 40);
 function cpvOrText(cpv: string[], keywords: string[] = []) {
   const ft = tedPhrases(keywords).map((k) => `FT~("${k}")`);
